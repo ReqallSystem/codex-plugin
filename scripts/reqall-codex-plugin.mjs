@@ -31,6 +31,7 @@ function usage() {
   console.log('  reqall-codex-plugin document [--tool name] [--files a,b] [--summary text]');
   console.log('  reqall-codex-plugin persist [--task "summary"] [--tests text] [--follow-up text]');
   console.log('  reqall-codex-plugin review [--scope open|recent]');
+  console.log('  reqall-codex-plugin check [--rule name] [--project name]');
 }
 
 function printList(title, items) {
@@ -73,6 +74,7 @@ function contextCommand(args) {
     'Call `reqall:upsert_project` and store `project_id`.',
     `Call \`reqall:search\` using task/query \`${task || 'current task'}\`${file ? ` and file \`${file}\`` : ''}.`,
     'Call `reqall:list_records` with `status: "open"`.',
+    'If supported, list all pages of kind proc without a status filter. Skip inactive/archived and read applicable procedures.',
     'Call `reqall:get_record` for the top relevant records when details matter.',
     'If changing tracked behavior, call `reqall:list_links` and `reqall:impact`.',
     'For agreed new behavior or architecture, use `reqall:intend` before editing.',
@@ -95,6 +97,7 @@ function preEditCommand(args) {
     `Target file: \`${file}\``,
     `Task summary: \`${task || 'current change'}\``,
     'Search Reqall for this file/component before editing.',
+    'Follow applicable project procedures and check linked records and impact.',
     'Inspect open records related to this path or subsystem.',
     'Bring forward any linked tests, specs, follow-ups, and unresolved issues before making changes.',
   ]);
@@ -112,6 +115,7 @@ function documentCommand(args) {
     `Touched files: ${files.length > 0 ? files.map((file) => `\`${file}\``).join(', ') : 'none supplied'}`,
     'Draft concise Reqall record payloads for completed implementation, tests, and follow-ups.',
     'Capture unresolved failures as open issue/todo records.',
+    'Search before writing. Update a matching procedure by ID and retire obsolete procedures as inactive.',
     'Link related records when the changed files share a component or decision.',
     'Do not copy raw commands, credentials, or complete tool results into guardrail state.',
   ]);
@@ -127,6 +131,8 @@ function persistCommand(args) {
     `Task summary: \`${task || 'current task'}\``,
     'Enumerate all completed work items from this turn.',
     'Upsert resolved issue/todo/arch records for completed work.',
+    'Search and reuse matching IDs. Inspect duplicate_candidate before retrying. Pass the codex session_id label when supported.',
+    'Save or correct recurring steps as active proc, falling back to info when available. Retire obsolete steps as inactive.',
     'Use work/info kinds and inline links only if the current tool schema supports them.',
     'Reconcile intent: implements for outcomes, tests for verification, blocks for remaining gaps.',
     'Persist verification as `kind=test`.',
@@ -152,6 +158,17 @@ function reviewCommand(args) {
   ]);
 }
 
+function checkCommand(args) {
+  printList('Reqall Check workflow checklist:', [
+    `Project: ${commandProject(args)}`,
+    'If check_project is unavailable, report that and stop. Do not reconstruct the check locally.',
+    `Run check_project with the project ID${args.rule ? ` and rule ${args.rule}` : ''}. Report per-rule counts.`,
+    'Group findings by record and inspect open blockers. Confirm the checkout matches the target before using repository evidence.',
+    'Show evidence, destination and audience. Ask before writing. Seek revised approval if duplicate recovery changes the target.',
+    'Verify changes, rerun check_project and compare before and after counts. Report unresolved findings.',
+  ]);
+}
+
 function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
@@ -173,6 +190,7 @@ function main() {
   if (command === 'document') return documentCommand(args);
   if (command === 'persist') return persistCommand(args);
   if (command === 'review') return reviewCommand(args);
+  if (command === 'check') return checkCommand(args);
 
   fail(`Unknown command: ${command}`);
 }

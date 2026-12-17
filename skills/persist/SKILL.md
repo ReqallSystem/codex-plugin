@@ -5,6 +5,9 @@ description: Save and verify meaningful session outcomes in Reqall, reusing exis
 
 # Persist Meaningful Outcomes
 
+Before writing, follow the [Reqall write rules](references/writes.md)
+for session_id, redaction, record reuse and duplicate_candidate recovery.
+
 Save knowledge another session can use: changed behavior, why it changed,
 verification and its limits, decisions, and unresolved findings. Tool-call
 completion is evidence, not a reason to create a record for every action.
@@ -27,11 +30,28 @@ completion is evidence, not a reason to create a record for every action.
   Mark completed work resolved and unresolved work open. Preserve useful test
   evidence separately; do not split one finding into records for each tool call.
 
+## Procedures and progress
+
+Before finishing, check whether the work established, corrected or retired a
+procedure, even if no code changed. Search for one per recurring action. Write
+numbered steps or pseudocode as `PROC:` with `kind: "proc"` and status active.
+Update wrong or missing steps by ID and set obsolete procedures inactive.
+When proc is unavailable, use active `info` if supported. If neither kind is
+available, include the steps in the relevant supported outcome.
+
+When supported, keep temporary progress in one `WORK:` record per task or
+session, active while ongoing and resolved on completion. Use active `info` for
+lasting reference facts. Keep test scenarios open and completed test evidence
+resolved. Link durable tests to lasting records because SLEEP can remove logs.
+
 ## Save and verify
 
 1. Write the selected outcomes after the latest edits/tests. Describe behavior,
    rationale, evidence and limitations. Preserve verified fields on same-ID
-   updates. Inspect guardrail status when pending work or commitments are unclear;
+   updates. A metadata correction cannot account for an unrelated edit or test.
+   When a worker saved an outcome, the root must review it, submit the same
+   ID with verified fields and any new evidence, then verify the result.
+   Inspect guardrail status when pending work or commitments are unclear;
    diagnostic CLI claims never substitute for trusted tool results.
 2. Add links only for real relationships. Cover selected/written intent with
    outcome → intent implements, or open todo → intent blocks for a remaining gap.
@@ -48,6 +68,11 @@ completion is evidence, not a reason to create a record for every action.
    Report saved knowledge and remaining gaps briefly.
 
 ## Recover only what failed
+
+Check each rejected or unconfirmed write, including failures after an earlier
+verified save. Read before retrying. Use the intended ID or a verified matching
+candidate for updates. Retry a distinct create with the same title and kind
+only when supported and authorized. Report failures that cannot be recovered.
 
 Use the diagnostic's record ID, direction and expected edge. Missing readback
 means read the saved data; it does not by itself mean rewrite the record.

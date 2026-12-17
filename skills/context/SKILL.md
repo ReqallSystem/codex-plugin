@@ -5,6 +5,9 @@ description: Initialize the project and gather relevant context from the Reqall 
 
 # Gather Context
 
+Before writing, follow the [Reqall write rules](../persist/references/writes.md)
+for session_id, redaction, record reuse and duplicate_candidate recovery.
+
 Load project context from Reqall before starting non-trivial work.
 
 ## Workflow
@@ -17,6 +20,12 @@ Load project context from Reqall before starting non-trivial work.
    task. Pass `project_name` so records from this project are prioritized.
 4. Call `reqall:list_records` with `project_id` and `status: "open"` to
    surface active issues, specs, and todos.
+   When the kind enum includes `proc`, also call `reqall:list_records` for this
+   project with `kind: "proc"` and no status filter. Page by `offset` through
+   `total`. Skip inactive and archived records. Fetch each applicable procedure
+   with `get_record`, summarize it and follow its steps within the task scope.
+   Repeat after compaction or resume if needed. Correct missing or incorrect
+   steps by ID before finishing. Skip lookup on older servers.
 5. If touching a specific file or component, run an additional targeted
    search for that file path or component name before editing.
 6. Call `reqall:get_record` for highly relevant hits whose summaries are not
@@ -82,7 +91,8 @@ when the exposed schema supports them: `subscriber` is the actual session ID,
 `project_id` is the exact binding. Use `ack: false` and then `ack_cursor` only
 when exposed, acknowledging pages after processing. Treat updates as background
 context and fetch records before acting. `actor: self` means this account, not
-this session; never discard another session's changes based on record ID alone.
+this session; only suppress events with the matching
+write label and self actor. Keep ambiguous updates and other sessions' edits.
 Older servers without subscription tools are skipped. Subscription operations
 are supplemental and do not satisfy context or persistence evidence.
 

@@ -5,6 +5,9 @@ description: Interactively review and triage open Reqall records for the current
 
 # Review Open Records
 
+Before writing, follow the [Reqall write rules](../persist/references/writes.md)
+for session_id, redaction, record reuse and duplicate_candidate recovery.
+
 Walk through open records for the current project and update them based on
 user input.
 
@@ -18,7 +21,8 @@ user input.
    full body details are needed.
 4. Identify stale, duplicate, superseded, or still-actionable records.
 5. Ask whether each record should be resolved, archived, updated, or linked.
-6. Apply updates with `reqall:upsert_record`.
+6. Apply updates with `reqall:upsert_record`. For metadata corrections send
+   just the ID and corrected status or kind plus supported attribution.
 7. Create relationships with `reqall:upsert_link` when useful.
 8. Use destructive deletion only when the user explicitly asks.
 9. Summarize records updated, resolved, archived, linked, and still open.

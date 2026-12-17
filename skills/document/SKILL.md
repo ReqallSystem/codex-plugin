@@ -5,6 +5,9 @@ description: Capture a meaningful work item or new finding in Reqall during ongo
 
 # Document a Work Item
 
+Before writing, follow the [Reqall write rules](../persist/references/writes.md)
+for session_id, redaction, record reuse and duplicate_candidate recovery.
+
 Capture a durable behavior change, decision, bug, or useful verification while
 its details are fresh. Reuse the project bound during context; if context is
 missing, use the context skill first.
@@ -15,6 +18,10 @@ missing, use the context skill first.
    rather than adding a duplicate. Classify bugs as issue, implementation or
    follow-ups as todo, decisions as arch, requirements as spec, evidence as test.
    Use resolved for completed work and open for unresolved work.
+   For a recurring action, search first and maintain one active `PROC:`
+   record (`kind: "proc"`) with numbered steps or pseudocode. Correct it by
+   ID and set it inactive when obsolete. Use info if proc is unsupported,
+   or include the steps in the outcome if neither kind is available.
 3. Save with upsert_record. Link only when a real relationship adds meaning.
    A workaround may complete an action while leaving a newly discovered bug open.
 4. Read back the record and its complete outgoing links, then project list_records.

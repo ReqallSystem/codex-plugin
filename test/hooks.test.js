@@ -264,7 +264,7 @@ test('PreToolUse defaults unknown local and MCP tools to mutating', () => {
     'update_plan',
     'create_goal',
     'update_goal',
-    'request_user_input',
+    'mcp__other__request_user_input',
     'spawn_agent',
     'followup_task',
     'send_message',
@@ -291,6 +291,10 @@ test('PreToolUse defaults unknown local and MCP tools to mutating', () => {
     'read_mcp_resource',
     'functions.exec',
     'functions.wait',
+    'request_user_input',
+    'functions.request_user_input',
+    'request_user_input_async',
+    'functions.request_user_input_async',
   ]) {
     const result = invoke(box, 'PreToolUse', {
       tool_name: toolName,
@@ -458,6 +462,9 @@ test('Stop enforces persistence once and prevents continuation loops', () => {
     ['list_records', 'stop-open'],
   ]) record(box, operation, id);
 
+  invoke(box, 'PostToolUse', {
+    tool_name: 'apply_patch', tool_use_id: 'stop-edit', tool_response: { isError: false },
+  });
   let result = invoke(box, 'Stop', { stop_hook_active: false, last_assistant_message: 'Done.' });
   let output = parseJsonOutput(result);
   assert.equal(output.decision, 'block');
@@ -605,4 +612,244 @@ test('new tasks do not inherit intent IDs from a prior turn', () => {
   invoke(box, 'UserPromptSubmit', { turn_id: 'turn-2', prompt: 'Implement the next task' });
   const output = parseJsonOutput(invoke(box, 'SessionStart', { source: 'compact', turn_id: undefined }));
   assert.doesNotMatch(output.hookSpecificOutput.additionalContext, /#42/);
+});
+
+test('Check is read-only, does not substitute for context and never forces a filler record', () => {
+  const box = sandbox();
+  const prompt = begin(box, 'Review the project links with Reqall Check');
+  assert.match(prompt.hookSpecificOutput.additionalContext, /kind proc, no status filter/);
+  const tool_name = 'mcp__codex_apps__reqall_check_project';
+  const call = { tool_name, tool_input: { project_id: 7 }, tool_use_id: 'report' };
+  assert.equal(invoke(box, 'PreToolUse', call).stdout.trim(), '');
+  invoke(box, 'PostToolUse', { ...call, tool_response: { structuredContent: { ok: true, data: { findings: [] } } } });
+  record(box, 'get_record', 'consulted', { data: { record: { id: 13, kind: 'spec' } } });
+  const denied = parseJsonOutput(invoke(box, 'PreToolUse', { tool_name: 'reqall:upsert_link' }));
+  assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny');
+  assert.deepEqual(parseJsonOutput(invoke(box, 'Stop')), { continue: true });
+});
+
+test('idle reminders are opt-in, bounded across turns and independent of real work', () => {
+  const box = sandbox();
+  begin(box, 'Research architecture');
+  assert.deepEqual(parseJsonOutput(invoke(box, 'Stop')), { continue: true });
+  box.env.REQALL_IDLE_PERSIST_INTERVAL_MIN = '120';
+  const event = (name, turn_id, extra) => parseJsonOutput(invoke(box, name, { turn_id, ...extra }));
+  event('UserPromptSubmit', 'two', { prompt: 'hello' });
+  assert.equal(event('Stop', 'two').decision, 'block');
+  assert.deepEqual(event('Stop', 'two', { stop_hook_active: true }), { continue: true });
+  event('UserPromptSubmit', 'three', { prompt: 'hello' });
+  assert.deepEqual(event('Stop', 'three'), { continue: true });
+  event('PostToolUse', 'three', { tool_name: 'apply_patch', tool_use_id: 'edit', tool_response: { ok: true } });
+  assert.equal(event('Stop', 'three').decision, 'block');
+});
+
+test('write labels survive compaction and delegation, keeping subscriber identity separate', () => {
+  const box = sandbox();
+  box.env.REQALL_PROJECT_NAME = 'org/project';
+  const session_id = 'id /' + 'X'.repeat(160);
+  for (const [event, extra] of [
+    ['SessionStart', { source: 'startup' }], ['UserPromptSubmit', { prompt: 'test this' }],
+    ['SessionStart', { source: 'compact', turn_id: undefined }], ['SubagentStart', { agent_id: 'child' }],
+  ]) {
+    const text = parseJsonOutput(invoke(box, event, { session_id, ...extra })).hookSpecificOutput.additionalContext;
+    const label = text.match(/session_id="([^"]+)"/)[1];
+    assert.equal(label, 'codex:id--' + 'X'.repeat(118));
+    if (event === 'SubagentStart') assert.match(text, /Project: org\/project/);
+  }
+});
+
+test('duplicate candidates give recovery guidance and never count as saved outcomes', () => {
+  const box = sandbox();
+  begin(box);
+  for (const op of ['upsert_project', 'search', 'list_records']) record(box, op, op);
+  const result = record(box, 'upsert_record', 'duplicate', {
+    isError: true, structuredContent: { ok: false, error: {
+      code: 'duplicate_candidate', candidates: [{ id: 123, excerpt: 'sensitive candidate' }],
+    } },
+  });
+  assert.match(parseJsonOutput(result).hookSpecificOutput.additionalContext, /get_record.*allow_duplicate/);
+  const status = runNode(GUARDRAIL, ['status', '--session', 'session-1'], box);
+  assert.doesNotMatch(status.stdout, /sensitive candidate/);
+  assert.deepEqual(parseJsonOutput(status).verification.outcomes, {});
+  assert.deepEqual(parseJsonOutput(status).verification.pending, []);
+  assert.equal(parseJsonOutput(invoke(box, 'Stop')).decision, 'block');
+});
+
+test('deduplicated procedure requires exact readbacks and yields scoped reusable IDs only', () => {
+  const box = sandbox();
+  box.env.REQALL_PROJECT_NAME = 'org/project';
+  begin(box);
+  const call = (operation, tool_input, data, id = operation) => {
+    const args = { tool_name: 'reqall:' + operation, tool_input, tool_use_id: id };
+    assert.equal(invoke(box, 'PreToolUse', args).stdout.trim(), '');
+    const result = invoke(box, 'PostToolUse', { ...args, tool_response: { structuredContent: { ok: true, data } } });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  call('upsert_project', { name: 'org/project' }, { project: { id: 7, name: 'org/project' } });
+  call('search', {}, { results: [] });
+  call('list_records', { project_id: 7, kind: 'proc' }, { records: [] }, 'procedures');
+  const early = parseJsonOutput(invoke(box, 'PreToolUse', { tool_name: 'apply_patch' }));
+  assert.equal(early.hookSpecificOutput.permissionDecision, 'deny');
+  call('list_records', { project_id: 7, status: 'open' }, { records: [] });
+  const rec = { id: 45, project_id: 7, kind: 'proc', status: 'active', title: 'private title', body: '[redacted:high_entropy]' };
+  call('upsert_record', { kind: 'proc', body: 'original value' }, { action: 'deduplicated', record: rec });
+  const stop = parseJsonOutput(invoke(box, 'Stop'));
+  assert.equal(stop.decision, 'block');
+  assert.match(stop.reason, /proc #45/);
+  assert.doesNotMatch(stop.reason, /private title|original value|redacted/);
+  call('get_record', { id: 45 }, { record: rec });
+  call('list_links', { entity_id: 45, entity_type: 'records', direction: 'outgoing' }, { links: [], total: 0 });
+  call('list_records', { project_id: 7 }, { records: [] }, 'verify');
+  assert.deepEqual(parseJsonOutput(invoke(box, 'Stop', { stop_hook_active: true })), { continue: true });
+  const next = invoke(box, 'UserPromptSubmit', { turn_id: 'next', prompt: 'review procedure' });
+  assert.match(next.stdout, /proc #45/);
+  assert.doesNotMatch(next.stdout, /private title|original value|redacted/);
+  assert.deepEqual(parseJsonOutput(invoke(box, 'Stop', { turn_id: 'next' })), { continue: true });
+  box.env.REQALL_PROJECT_NAME = 'org/elsewhere';
+  assert.doesNotMatch(invoke(box, 'UserPromptSubmit', { turn_id: 'other', prompt: 'review' }).stdout, /#45/);
+});
+
+test('work reminders can be spaced without clearing pending work or hiding commitments', () => {
+  const box = sandbox();
+  box.env.REQALL_PROJECT_NAME = 'org/project';
+  box.env.REQALL_PERSIST_INTERVAL_MIN = '30';
+  begin(box);
+  invoke(box, 'PostToolUse', { tool_name: 'apply_patch', tool_use_id: 'change', tool_response: { ok: true } });
+  assert.equal(parseJsonOutput(invoke(box, 'Stop')).decision, 'block');
+  const next = (name, extra = {}) => parseJsonOutput(invoke(box, name, { turn_id: 'next', ...extra }));
+  next('UserPromptSubmit', { prompt: 'continue' });
+  assert.match(next('Stop').systemMessage, /remains incomplete/);
+  const project = { name: 'org/project', id: 7 };
+  const spec = { project_id: 7, id: 51, kind: 'spec', status: 'open', title: 'Title', body: 'Body' };
+  for (const [op, tool_input, data] of [
+    ['upsert_project', { name: project.name }, { project }],
+    ['search', {}, { results: [] }], ['list_records', { project_id: 7, status: 'open' }, { records: [] }],
+    ['upsert_record', spec, { record: spec }],
+  ]) {
+    const call = { tool_name: 'reqall:' + op, tool_use_id: op, tool_input };
+    assert.equal(next('PreToolUse', call), null);
+    next('PostToolUse', { ...call, tool_response: { ok: true, data } });
+  }
+  const stop = next('Stop');
+  assert.equal(stop.decision, 'block');
+  assert.match(stop.reason, /#51/);
+});
+
+function reviewSession() {
+  const box = sandbox();
+  box.env.REQALL_PROJECT_NAME = 'org/project';
+  begin(box, 'Review project evidence');
+  let serial = 0;
+  const event = (name, extra = {}) => {
+    const result = invoke(box, name, extra);
+    assert.equal(result.status, 0, result.stderr);
+    return parseJsonOutput(result);
+  };
+  function tool(tool_name, tool_input, tool_response, extra = {}) {
+    const args = { tool_name, tool_input, tool_use_id: String(++serial), ...extra };
+    assert.equal(event('PreToolUse', args), null);
+    return event('PostToolUse', { ...args, tool_response });
+  }
+  const call = (op, input, data, extra) => tool('reqall:' + op, input, { structuredContent: { ok: true, data } }, extra);
+  const project = { name: 'org/project', id: 7 };
+  call('upsert_project', { name: project.name }, { project });
+  call('search', {}, { results: [] });
+  call('list_records', { project_id: 7, status: 'open' }, { records: [] });
+  const rec = { id: 12, project_id: 7, kind: 'todo', status: 'resolved', title: 'Item', body: 'Done' };
+  function verify(record) {
+    call('get_record', { id: record.id }, { record });
+    call('list_links', { entity_id: record.id, entity_type: 'records', direction: 'outgoing' }, { links: [], total: 0 });
+    call('list_records', { project_id: 7 }, { records: [] });
+  }
+  return { event, tool, call, rec, verify };
+}
+
+test('declined approval requests do not create work and metadata-only repairs finish after readback', () => {
+  const { event, tool, call, rec, verify } = reviewSession();
+  call('check_project', { project_id: 7 }, { findings: [] });
+  for (const name of ['request_user_input', 'functions.request_user_input', 'request_user_input_async', 'functions.request_user_input_async']) {
+    tool(name, {}, { answer: 'declined' });
+  }
+  assert.deepEqual(event('Stop'), { continue: true });
+  const spec = { ...rec, kind: 'spec', status: 'active' };
+  call('upsert_record', { id: spec.id, kind: 'spec', status: 'active' }, { record: spec });
+  verify(spec);
+  assert.deepEqual(event('Stop'), { continue: true });
+});
+
+test('delegated review prompts at most once, without carryover or invalidating a verified outcome', () => {
+  const { event, tool } = reviewSession();
+  for (const name of ['spawn_agent', 'collaboration.spawn_agent', 'update_plan', 'collaboration.followup_task']) {
+    tool(name, {}, { ok: true });
+  }
+  assert.deepEqual(event('Stop'), { continue: true });
+  const report = { agent_id: 'worker', last_assistant_message: 'Read only. Nothing new.' };
+  event('SubagentStop', report);
+  assert.match(event('Stop').reason, /finish without writing/);
+  assert.deepEqual(event('Stop', { stop_hook_active: true }), { continue: true });
+  event('UserPromptSubmit', { turn_id: 'second', prompt: 'thanks' });
+  assert.deepEqual(event('Stop', { turn_id: 'second' }), { continue: true });
+
+  const root = reviewSession();
+  root.call('upsert_record', root.rec, { record: root.rec });
+  root.verify(root.rec);
+  root.event('SubagentStop', report);
+  root.tool('functions.update_plan', {}, { ok: true });
+  assert.deepEqual(root.event('Stop'), { continue: true });
+});
+
+test('worker edits require actual root persistence even when the worker saved a record', () => {
+  const { event, tool, call, rec, verify } = reviewSession();
+  const worker = { agent_id: 'worker' };
+  tool('apply_patch', {}, { ok: true }, worker);
+  call('upsert_record', rec, { record: rec }, worker);
+  event('SubagentStop', { ...worker, last_assistant_message: 'Saved.' });
+  verify(rec);
+  assert.equal(event('Stop').decision, 'block');
+  call('upsert_record', rec, { record: rec });
+  verify(rec);
+  assert.deepEqual(event('Stop', { stop_hook_active: true }), { continue: true });
+});
+
+test('JSON text duplicate after a verified save needs matching recovery', () => {
+  const { event, tool, call, rec, verify } = reviewSession();
+  call('upsert_record', rec, { record: rec });
+  verify(rec);
+  const input = { project_id: 7, kind: 'test', title: 'Scenario' };
+  const error = { code: 'duplicate_candidate', candidates: [{ id: 19, excerpt: 'private excerpt' }] };
+  const reply = tool('reqall:upsert_record', input, { content: [{ type: 'text', text: JSON.stringify({ ok: false, error }) }] });
+  assert.match(reply.hookSpecificOutput.additionalContext, /duplicate_candidate/);
+  const stop = event('Stop');
+  assert.match(stop.reason, /unconfirmed/);
+  assert.doesNotMatch(stop.reason, /private excerpt/);
+  const record = { ...rec, ...input, id: 21 };
+  call('upsert_record', { ...input, allow_duplicate: true }, { record });
+  verify(record);
+  assert.deepEqual(event('Stop', { stop_hook_active: true }), { continue: true });
+});
+
+test('standalone link repairs request only the missing edge readback, including after a failure', () => {
+  const edge = { source_id: 9, source_table: 'records', target_id: 11, target_table: 'records', relationship: 'tests' };
+  const query = { entity_id: 9, entity_type: 'records', direction: 'outgoing' };
+  for (const failed of [true, false]) {
+    const { event, tool, call } = reviewSession();
+    tool('reqall:upsert_link', edge, failed ? { isError: true } : { ok: true });
+    call('list_links', query, { links: [{ ...edge, target_id: 13 }], total: 1 });
+    assert.match(event('Stop').reason, /list_links.*No extra record/);
+    call('list_links', query, { links: [edge], total: 1 });
+    assert.deepEqual(event('Stop', { stop_hook_active: true }), { continue: true });
+  }
+});
+
+test('successful SLEEP maintenance needs a fresh summary and permits reusing its ID', () => {
+  const { event, call, rec, verify } = reviewSession();
+  const record = { ...rec, title: 'TASK: SLEEP maintenance' };
+  call('upsert_record', record, { record });
+  verify(record);
+  call('sleep_apply', { project_id: 7 }, { applied: 1 });
+  assert.equal(event('Stop').decision, 'block');
+  const updated = { ...record, body: 'Applied one repair' };
+  call('upsert_record', { id: record.id, body: updated.body }, { record: updated });
+  verify(updated);
+  assert.deepEqual(event('Stop', { stop_hook_active: true }), { continue: true });
 });

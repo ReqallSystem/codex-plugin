@@ -41,6 +41,7 @@ const REQALL_OPERATIONS = Object.freeze([
   'share_project',
   'revoke_share',
   'list_shares',
+  'check_project',
   'upsert_project',
   'upsert_record',
   'upsert_link',
@@ -216,13 +217,18 @@ export function beginGuardrail({
   const previous = previousIdentity ? readJson(statePath(root, previousIdentity)) : null;
   let carried = null;
   // Keep unfinished typed work across turns/projects; context evidence and consulted hints stay isolated.
-  updateSession({ cwd, env, sessionId: identity.sessionId }, session => {
+  const sessionState = updateSession({ cwd, env, sessionId: identity.sessionId }, session => {
     session.workflows ||= {};
     if (previous?.version === STATE_VERSION && previous.verification) {
       const v = previous.verification;
-      const hasWork = v.revision > 0 || v.pending.length || v.commitments.length || Object.keys(v.outcomes).length;
-      if (hasWork && !evaluateGuardrail(previous, env).ok) session.workflows[previous.project] = v;
+      if (hasWork(v) && !evaluateGuardrail(previous, env).ok) session.workflows[previous.project] = v;
       else delete session.workflows[previous.project];
+      // Only carry identifiers for reuse. A hint never counts as verification.
+      const saved = Object.entries(v.outcomes)
+        .sort(([, a], [, b]) => a.writtenAt - b.writtenAt)
+        .map(([id, out]) => ({ project: previous.project, id: Number(id), kind: out.kind }));
+      session.recent = [...(session.recent || []).filter(old =>
+        !saved.some(item => item.id === old.id && item.project === old.project)), ...saved].slice(-20);
     }
     carried = session.workflows[project] ? structuredClone(session.workflows[project]) : null;
     if (carried) { carried.revision++; carried.starts = {}; carried.verifiedList = 0; }
@@ -239,6 +245,7 @@ export function beginGuardrail({
     nonTrivial: nonTrivial === true,
     evidence: [],
     verification: carried || newVerification(),
+    recent: sessionState.recent?.filter(item => item.project === project) || [],
     notes: [],
     degraded: null,
     stopContinuationIssuedAt: null,
@@ -307,6 +314,7 @@ export function recordToolEvidence(options, entry) {
   const normalized = {
     at: timestamp(),
     phase: entry.phase || 'document',
+    ...(entry.operation === 'list_records' && entry.input?.kind === 'proc' ? { procedureLookup: true } : {}),
     operation: entry.operation.trim(),
     toolName: typeof entry.toolName === 'string' ? entry.toolName.slice(0, 160) : '',
     toolUseId: entry.toolUseId.trim().slice(0, 200),
@@ -425,7 +433,8 @@ export function isSuccessfulToolResponse(response) {
   if (response.isError === true || response.error || response.ok === false || response.success === false) return false;
   if (response.result && !isSuccessfulToolResponse(response.result)) return false;
   if (response.data && !isSuccessfulToolResponse(response.data)) return false;
-  if (response.action === 'error') return false;
+  if (response.action === 'error' || response.code === 'duplicate_candidate'
+      || response.action === 'duplicate_candidate') return false;
   for (const key of ['links', 'link_results']) {
     if (Array.isArray(response[key]) && response[key].some(l => l?.action === 'error' || l?.error || l?.ok === false)) return false;
   }
@@ -439,7 +448,9 @@ export function isSuccessfulToolResponse(response) {
   }
   const exitCode = response.exit_code ?? response.exitCode ?? response.code;
   if (typeof exitCode === 'number' && exitCode !== 0) return false;
-  if (response.session_id !== undefined && exitCode == null) return false;
+  // A string write-attribution label can be echoed in an MCP result.
+  if (response.session_id !== undefined && exitCode == null
+      && !(typeof response.session_id === 'string' && /^codex:[A-Za-z0-9._:-]+$/.test(response.session_id))) return false;
   return true;
 }
 
@@ -470,6 +481,16 @@ export function valueDigest(value) {
   }
 }
 
+function hasWork(v) {
+  return v && (v.revision > 0 || v.pending.length || v.failedWrites?.length
+    || v.commitments.length || Object.keys(v.outcomes).length);
+}
+
+export function hasPersistenceActivity(state) {
+  return hasWork(state.verification) || state.evidence.some(entry =>
+    entry.source === QUALIFYING_EVIDENCE_SOURCE && entry.operation === REQUIRED_PERSIST_OPERATION);
+}
+
 export function evaluateGuardrail(state, env = process.env) {
   if (!state) {
     return { ok: false, code: EXIT_NO_TASK, reason: 'begin was not run' };
@@ -478,13 +499,11 @@ export function evaluateGuardrail(state, env = process.env) {
   if (!Number.isFinite(startedAt) || Date.now() - startedAt > maxAgeMs(env)) {
     return { ok: false, code: EXIT_STALE, reason: 'task state is stale or expired' };
   }
-  const v = state.verification;
-  const durableWork = v && (v.revision > 0 || v.pending.length || v.commitments.length || Object.keys(v.outcomes).length);
-  if (!state.nonTrivial && !durableWork) return { ok: true, code: 0, reason: 'trivial or bookkeeping-only task' };
+  if (!state.nonTrivial && !hasPersistenceActivity(state)) return { ok: true, code: 0, reason: 'trivial or bookkeeping-only task' };
 
   const successful = state.evidence.filter((entry) =>
     entry.success === true && entry.source === QUALIFYING_EVIDENCE_SOURCE);
-  const completedOperations = new Set(successful.map((entry) => entry.operation));
+  const completedOperations = new Set(successful.filter(entry => !entry.procedureLookup).map(entry => entry.operation));
   const missingContext = CONTEXT_OPERATIONS.filter((operation) => !completedOperations.has(operation));
   if (missingContext.length > 0) {
     const degradedEvidence = state.degraded?.source === QUALIFYING_EVIDENCE_SOURCE

@@ -136,3 +136,113 @@ test('explicit inline incoming proof remains required even when the source prove
   h.call('list_records', { project_id: 7 }, {});
   assert.equal(h.failure(), '');
 });
+
+test('Check can close an existing spec without creating intent or erasing a selected commitment', () => {
+  for (const status of ['resolved', 'inactive', 'archived']) {
+    const h = harness();
+    const closed = h.record(20, 'spec', status);
+    h.write(closed, {}, { id: 20, status });
+    h.read(closed);
+    assert.equal(h.failure(), '');
+    h.write(h.record(20, 'spec', 'open'));
+    h.write(closed, {}, { id: 20, status });
+    h.read(closed);
+    assert.match(h.failure(), /current work/);
+  }
+});
+
+test('kind and active status repairs are verified without selecting new intent', () => {
+  for (const [kind, status, fields] of [
+    ['spec', 'active', { status: 'active' }],
+    ['spec', 'resolved', { kind: 'spec' }],
+    ['arch', 'active', { kind: 'arch', status: 'active' }],
+  ]) {
+    const h = harness();
+    const rec = h.record(20, kind, status);
+    h.write(rec, {}, { id: 20, ...fields });
+    assert.deepEqual(h.state.verification.commitments, []);
+    assert.match(h.failure(), /get_record/);
+    h.read(rec);
+    assert.equal(h.failure(), '');
+    h.write(rec, {}, rec);
+    assert.deepEqual(h.state.verification.commitments, [20]);
+    h.write(rec, {}, { id: 20, ...fields });
+    assert.deepEqual(h.state.verification.commitments, [20]);
+    assert.match(h.failure(), /current work/);
+  }
+});
+
+test('metadata alone cannot cover work or supply the implementing record for a commitment', () => {
+  for (const op of ['mutation', 'test']) {
+    const h = harness();
+    h.call(op, {}, {});
+    const rec = h.record(20, 'spec', 'resolved');
+    h.write(rec, {}, { id: 20, status: 'resolved' });
+    h.read(rec);
+    assert.match(h.failure(), /metadata/);
+    h.write(); h.read();
+    assert.equal(h.failure(), '');
+  }
+  const h = harness();
+  h.write(h.record(20, 'spec', 'open'));
+  h.write(h.record(), {}, { id: 10, status: 'resolved' });
+  h.read(h.record(), [edge(10, 20)]);
+  assert.match(h.failure(), /intent/);
+});
+
+test('deduplication with an unexpected status requires an explicit same-ID correction', () => {
+  const h = harness();
+  const inactive = h.record(20, 'proc', 'inactive');
+  const active = { ...inactive, status: 'active' };
+  const create = { kind: 'proc', status: 'active', title: active.title };
+  h.call('upsert_record', create, { action: 'deduplicated', record: inactive });
+  h.read(inactive);
+  assert.match(h.failure(), /status.*20/);
+  h.write(h.record(21)); h.read(h.record(21));
+  assert.match(h.failure(), /status.*20/);
+  h.write(inactive, {}, { id: 20 }); h.read(inactive);
+  assert.match(h.failure(), /status.*20/);
+  h.write(active, {}, create); h.read(active);
+  assert.match(h.failure(), /status.*20/);
+  h.write(active, {}, { id: 20, status: 'active' });
+  assert.match(h.failure(), /get_record/);
+  h.read(active);
+  assert.equal(h.failure(), '');
+});
+
+test('failed writes remain outstanding after prior verification and unrelated subsequent writes', () => {
+  const h = harness();
+  h.write(); h.read();
+  const attempt = { project_id: 7, kind: 'test', title: 'Private failed test', body: 'confidential data' };
+  h.call('upsert_record', attempt, { error: { code: 'duplicate_candidate', candidates: [{ id: 99 }] } }, { success: false });
+  assert.match(h.failure(), /unconfirmed/);
+  assert.doesNotMatch(JSON.stringify(h.state), /Private failed test|confidential data/);
+  h.write(h.record(11, 'test')); h.read(h.record(11, 'test'));
+  assert.match(h.failure(), /unconfirmed/);
+  const candidate = h.record(99, 'test');
+  h.write(candidate, {}, { id: 99, body: 'Merged evidence' });
+  assert.match(h.failure(), /get_record/);
+  h.read(candidate);
+  assert.equal(h.failure(), '');
+
+  h.call('upsert_record', { id: 99, body: 'new details' }, {}, { success: false });
+  h.write(h.record(12, 'test')); h.read(h.record(12, 'test'));
+  assert.match(h.failure(), /unconfirmed/);
+  h.write(candidate, {}, { id: 99, body: 'new details' }); h.read(candidate);
+  assert.equal(h.failure(), '');
+});
+
+test('an earlier verified outcome survives a correction of that same record without hiding a later edit', () => {
+  const h = harness();
+  h.call('mutation', {}, {});
+  const active = h.record(10, 'work', 'active');
+  h.write(active); h.read(active);
+  const done = { ...active, status: 'resolved' };
+  h.write(done, {}, { id: 10, status: 'resolved' });
+  h.read(done);
+  assert.equal(h.failure(), '');
+  h.call('mutation', {}, {});
+  h.write(active, {}, { id: 10, status: 'active' });
+  h.read(active);
+  assert.match(h.failure(), /metadata/);
+});

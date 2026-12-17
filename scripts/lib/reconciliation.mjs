@@ -26,21 +26,71 @@ export function recordFingerprint(record) {
 export function captureWrite(state, callId) {
   if (state.verification && callId) state.verification.starts[callId] ??= state.verification.revision;
 }
+
+// Check and Review send just the fields being corrected. Intent selection
+// resubmits the verified title and body, even when selecting an existing ID.
+export function isMetadataUpdate(input = {}) {
+  return validId(input?.id) && input.title === undefined && input.body === undefined
+    && (input.kind !== undefined || input.status !== undefined);
+}
+
+// A rejected create has no saved ID. Remember only digests and candidate IDs
+// so another successful write cannot silently discharge the failed attempt.
+function rememberFailure(v, input, error) {
+  const candidates = Array.isArray(error?.candidates) ? error.candidates.map(c => c?.id).filter(validId) : [];
+  const failure = {
+    id: validId(input.id) ? input.id : null,
+    kind: input.kind ? hash(input.kind) : null,
+    title: input.title ? hash(input.title) : null,
+    metadata: isMetadataUpdate(input),
+    candidates,
+  };
+  v.failedWrites ||= [];
+  if (!v.failedWrites.some(item => hash(item) === hash(failure))) v.failedWrites.push(failure);
+}
+
+function matchesRetry(failure, input, rec) {
+  if (!failure.metadata && isMetadataUpdate(input)) return false;
+  if (failure.kind && hash(rec.kind) !== failure.kind) return false;
+  if (failure.id) return input.id === failure.id && rec.id === failure.id;
+  if (input.id === rec.id && failure.candidates.includes(rec.id)) return true;
+  return failure.title ? failure.title === hash(input.title ?? rec.title) : !failure.candidates.length;
+}
+
+// Standalone link repairs need a readback, never a filler record. Keep this
+// reminder within the turn. Links attached to outcomes use the stronger
+// complete-page and verification-order checks below.
+function requestLinkCheck(state, edge) {
+  if (!validId(edge.source_id) || !validId(edge.target_id)
+      || !['records', 'projects'].includes(edge.source_table) || !['records', 'projects'].includes(edge.target_table)
+      || !['implements', 'blocks', 'tests', 'related', 'parent'].includes(edge.relationship)) return;
+  state.linkChecks ||= [];
+  if (!state.linkChecks.some(item => hash(item) === hash(edge))) state.linkChecks.push(edge);
+}
+
 export function observeVerification(state, entry, input = {}, result) {
   const v = state.verification;
   if (!v || entry.source !== 'PostToolUse') return;
   const seq = ++v.sequence;
   const op = entry.operation;
-  if (['mutation', 'test'].includes(op)) { v.revision++; return; }
+  if (['mutation', 'test'].includes(op) || (op === 'sleep_apply' && entry.success)) {
+    v.revision++;
+    v.hasSubstantiveWork = true;
+    return;
+  }
   const data = payload(result);
   if (op === 'upsert_project' && entry.success && data?.project?.name === state.project
       && input.name === state.project && validId(data.project.id)) v.projectId = data.project.id;
   if (op === 'list_records' && entry.success && input.project_id === v.projectId) v.verifiedList = seq;
-  if (op === 'upsert_link' && entry.success) {
+  if (op === 'upsert_link') {
     const edge = { source_id: input.source_id, source_table: input.source_table,
       target_id: input.target_id, target_table: input.target_table, relationship: input.relationship };
     const source = input.source_table === 'records' && v.outcomes[input.source_id];
     const target = input.target_table === 'records' && v.outcomes[input.target_id];
+    if (!entry.success || (source?.revision !== v.revision && target?.revision !== v.revision)) {
+      requestLinkCheck(state, edge);
+    }
+    if (!entry.success) return;
     // Retain both endpoints across revisions, but verify a separate edge once
     // at its current source (see verificationFailure).
     for (const [id, out] of [[input.source_id, source], [input.target_id, target]]) {
@@ -50,6 +100,13 @@ export function observeVerification(state, entry, input = {}, result) {
     }
     if (source) source.links = null;
     if (target) target.incoming = null;
+  }
+  if (op === 'list_links' && entry.success && state.linkChecks?.length && Array.isArray(data?.links)) {
+    state.linkChecks = state.linkChecks.filter(edge => {
+      const side = input.direction === 'incoming' ? 'target' : 'source';
+      if (edge[side + '_table'] !== input.entity_type || edge[side + '_id'] !== input.entity_id) return true;
+      return !data.links.some(link => Object.keys(edge).every(key => link?.[key] === edge[key]));
+    });
   }
   if (op === 'list_links' && !entry.success && v.outcomes[input.entity_id]) v.outcomes[input.entity_id].links = null;
   if (op === 'list_links' && entry.success && input.entity_type === 'records' && ['outgoing', 'incoming'].includes(input.direction)) {
@@ -82,7 +139,13 @@ export function observeVerification(state, entry, input = {}, result) {
   }
   const revision = v.starts[entry.toolUseId];
   delete v.starts[entry.toolUseId];
-  if (!same) return;
+  const error = data?.error ?? data;
+  if (!same || (input.id !== undefined && input.id !== rec.id)
+      || error?.code === 'duplicate_candidate' || error?.action === 'duplicate_candidate') {
+    const projectId = input.project_id ?? rec?.project_id;
+    if (projectId == null || projectId === v.projectId) rememberFailure(v, input, error);
+    return;
+  }
   const expected = input.links;
   const links = data.link_results ?? data.links;
   if (Array.isArray(expected)) {
@@ -101,13 +164,31 @@ export function observeVerification(state, entry, input = {}, result) {
   }
   const linksOk = !Array.isArray(expected) || (expected.length <= 20 && Array.isArray(links)
     && links.length === expected.length && links.every(l => ['created', 'existing'].includes(l.action) && !l.error && l.ok !== false));
-  const commitment = v.commitments.includes(rec.id) || rec.kind === 'spec' || (rec.kind === 'arch' && rec.status !== 'resolved');
-  if (!entry.success || !linksOk) {
+  const metadata = isMetadataUpdate(input);
+  const commitment = v.commitments.includes(rec.id) || (!metadata &&
+    (rec.kind === 'spec' || (rec.kind === 'arch' && rec.status !== 'resolved')));
+  // A deduplicated record can have the right text but the wrong status.
+  // Readback of the server's own response cannot prove the requested change.
+  const requested = v.corrections?.[rec.id] || {};
+  for (const field of ['status', 'kind']) {
+    if (input[field] !== undefined && input[field] !== rec[field]) requested[field] = hash(input[field]);
+  }
+  const mismatch = (v.corrections?.[rec.id] && input.id !== rec.id)
+    || Object.entries(requested).some(([field, digest]) => hash(rec[field]) !== digest);
+  if (mismatch) {
+    v.corrections ||= {};
+    v.corrections[rec.id] = requested;
+  }
+  if (!entry.success || !linksOk || mismatch) {
     if (!v.pending.includes(rec.id)) v.pending.push(rec.id);
     if (commitment && !v.commitments.includes(rec.id)) v.commitments.push(rec.id);
     delete v.outcomes[rec.id];
     v.revision++;
     return;
+  }
+  if (v.corrections) delete v.corrections[rec.id];
+  if (revision !== undefined && v.failedWrites) {
+    v.failedWrites = v.failedWrites.filter(failure => !matchesRetry(failure, input, rec));
   }
   v.pending = v.pending.filter(id => id !== rec.id);
   if (commitment) {
@@ -115,15 +196,23 @@ export function observeVerification(state, entry, input = {}, result) {
     v.revision++;
     delete v.outcomes[rec.id];
   } else {
+    const prior = v.outcomes[rec.id];
+    const maintenance = metadata && !(prior && !prior.maintenance && prior.revision === revision && prior.kind === rec.kind);
     v.outcomes[rec.id] = { revision: revision ?? -1, writtenAt: seq, fingerprint: recordFingerprint(rec),
-      kind: rec.kind, status: rec.status, readAt: 0, links: null, linksAt: 0, incoming: null, incomingAt: 0 };
+      maintenance, kind: rec.kind, status: rec.status, readAt: 0, links: null, linksAt: 0, incoming: null, incomingAt: 0 };
   }
 }
 export function verificationFailure(v) {
   if (!v?.projectId) return 'exact project binding is missing';
+  if (v.failedWrites?.length) return `${v.failedWrites.length} unconfirmed upsert_record attempt(s) require matching recovery`;
+  const corrections = Object.keys(v.corrections || {});
+  if (corrections.length) return `returned kind or status differs from request, verify and correct by same ID: ${corrections.join(', ')}`;
   if (v.pending.length) return `partial saves require same-ID recovery: ${v.pending.join(', ')}`;
   const current = Object.entries(v.outcomes).filter(([, o]) => o.revision === v.revision);
   if (!current.length) return 'upsert_record outcomes must cover the current work revision (PreToolUse snapshot required)';
+  if (v.hasSubstantiveWork && current.every(([, out]) => out.maintenance)) {
+    return 'metadata corrections alone cannot cover substantive work. Save the actual outcome';
+  }
   const covered = new Set();
   for (const [id, out] of current) {
     if (!(out.readAt > out.writtenAt) || !out.links || !(out.linksAt > out.writtenAt)) return `get_record and complete outgoing list_links readback required for #${id}`;
@@ -142,6 +231,7 @@ export function verificationFailure(v) {
       if (!candidates?.some(e => hash(e) === hash(expected))) return `required link readback missing: list_links ${incoming ? 'incoming' : 'outgoing'} for records#${id}; expected ${expected.source_table}#${expected.source_id} --${expected.relationship}--> ${expected.target_table}#${expected.target_id}`;
       if (incoming && (!(out.incomingAt > out.writtenAt) || v.verifiedList <= out.incomingAt)) return `incoming list_links verification required for #${id}`;
     }
+    if (out.maintenance) continue;
     for (const link of out.links) {
       if (link.target_table === 'records' && (link.relationship === 'implements'
           || (link.relationship === 'blocks' && out.kind === 'todo' && out.status === 'open'))) covered.add(link.target_id);

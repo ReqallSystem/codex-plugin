@@ -5,6 +5,9 @@ description: Record agreed new behavior or architecture in Reqall before impleme
 
 # Record Agreed Intent
 
+Before writing, follow the [Reqall write rules](../persist/references/writes.md)
+for session_id, redaction, record reuse and duplicate_candidate recovery.
+
 Use after the user requests a specific behavior or accepts an approach, and
 after the normal context calls. Skip questions, exploration without agreed
 scope, routine fixes, and chores. An agent's own plan is not user approval;
@@ -14,7 +17,8 @@ do not ask for approval again when the user already authorized the work.
    `upsert_project`, `search`, and `list_records` with `status: "open"` first.
 2. Search for the intended behavior or decision; read the best matching
    spec/arch with `get_record`. Reuse it. Select an agreed existing commitment with a same-ID
-   `upsert_record` preserving its verified fields; a read alone is consultation.
+   `upsert_record` including the verified title, body, kind and status.
+   Reads and kind/status-only corrections do not select intent.
 3. If none fits, create one `spec` or `arch` with `status: "open"`. Describe
    the desired behavior, rationale, agreed scope, and acceptance criteria.
    Keep sub-scopes in its body rather than creating a record per step.

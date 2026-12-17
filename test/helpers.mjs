@@ -8,7 +8,8 @@ export const HELPER = resolve(ROOT, 'scripts', 'reqall-codex-plugin.mjs');
 export const HOOK = resolve(ROOT, 'scripts', 'reqall-hook.mjs');
 
 function environment(overrides = {}) {
-  const result = { ...process.env, REQALL_API_KEY: undefined, REQALL_SUBSCRIPTIONS: '0', ...overrides };
+  const result = { ...process.env, REQALL_API_KEY: undefined, REQALL_SUBSCRIPTIONS: '0',
+    REQALL_IDLE_PERSIST_INTERVAL_MIN: undefined, REQALL_PERSIST_INTERVAL_MIN: undefined, ...overrides };
   for (const [key, value] of Object.entries(result)) {
     if (value === undefined || value === null) {
       delete result[key];

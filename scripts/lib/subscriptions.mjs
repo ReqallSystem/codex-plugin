@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { updateSession, isSuccessfulToolResponse } from './guardrail-state.mjs';
 import { payload } from './reconciliation.mjs';
 
+export function sessionLabel(sessionId) {
+  return `codex:${sessionId.replace(/[^A-Za-z0-9._:-]/g, '-')}`.slice(0, 128);
+}
+
 export function unsupported(result) {
   return /(?:unknown tool|tool not found|method not found|unsupported tool)/i.test(JSON.stringify(result))
     || result?.error?.code === -32601;
@@ -20,8 +24,11 @@ export function parseRpc(raw, id) {
 export function subscriptionClient(env = process.env, fetcher = fetch) {
   // Only explicitly supplied credentials. Never read the host's OAuth storage.
   if (!env.REQALL_API_KEY || env.REQALL_SUBSCRIPTIONS === '0') return null;
-  const endpoint = env.REQALL_MCP_URL || 'https://www.reqall.net/mcp';
+  const origin = env.REQALL_URL?.trim() || 'https://www.reqall.net';
+  const endpoint = env.REQALL_MCP_URL?.trim() || `${origin.replace(/\/+$/, '')}/mcp`;
+  if (!URL.canParse(endpoint)) return null;
   const url = new URL(endpoint);
+  if (url.username || url.password) return null;
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) return null;
   return async (name, args, timeout = 1200) => {
     const id = randomUUID();
@@ -85,7 +92,7 @@ export async function subscriptionTurn(options, client = subscriptionClient(opti
       // contradictory actor identity is also ambiguous. Preserve it.
       const pending = item.events.filter(e => e.project_id === pid && !(e.actor === 'self'
           && typeof options.sessionId === 'string' && options.sessionId.length > 0
-          && e.session_id === options.sessionId))
+          && (e.session_id === sessionLabel(options.sessionId) || e.session_id === options.sessionId)))
         .map(e => ({ id: e.id, record_id: e.record_id, action: String(e.action).replace(/[^a-z._]/g, '').slice(0, 40) }));
       s = save(st => {
         if (st.projectId !== pid) return;

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { bindSubscription, subscriptionTurn, subscriptionEnd } from './lib/subscriptions.mjs';
-import { payload } from './lib/reconciliation.mjs';
+import { bindSubscription, sessionLabel, subscriptionTurn, subscriptionEnd } from './lib/subscriptions.mjs';
+import { isMetadataUpdate, payload } from './lib/reconciliation.mjs';
 
 import { readFileSync } from 'node:fs';
 import {
@@ -14,6 +14,7 @@ import {
   loadGuardrail,
   markGuardrailDegraded,
   markStopContinuation,
+  hasPersistenceActivity,
   recordToolEvidence,
   recordIntent,
   reqallOperation,
@@ -25,6 +26,13 @@ import {
 import { resolveProjectName, promptProject } from './lib/project.mjs';
 
 const CONTINUATION_MARKER = '[Reqall guardrail continuation]';
+const ORCHESTRATION_TOOLS = new Set([
+  'update_plan', 'functions.update_plan',
+  'spawn_agent', 'functions.spawn_agent', 'collaboration.spawn_agent',
+  'followup_task', 'functions.followup_task', 'collaboration.followup_task',
+  'interrupt_agent', 'functions.interrupt_agent', 'collaboration.interrupt_agent',
+  'collaboration.send_message',
+]);
 
 function readInput() {
   const raw = readFileSync(0, 'utf8').trim();
@@ -73,6 +81,25 @@ function intentContext(state) {
   return ids ? `Consulted intent hints (reads are not commitments): ${ids}. Use get_record for criteria; link outcomes with implements and unresolved gaps with blocks.` : '';
 }
 
+function writeContext(state) {
+  if (!state) return '';
+  const v = state.verification;
+  const recent = new Map((state.recent || []).map(item => [item.id, item.kind]));
+  const outcomes = Object.entries(v.outcomes).sort(([, a], [, b]) => a.writtenAt - b.writtenAt);
+  for (const [id, outcome] of outcomes) {
+    recent.delete(Number(id));
+    recent.set(Number(id), outcome.kind);
+  }
+  const hints = [...recent].slice(-20).map(([id, kind]) => `${kind} #${id}`);
+  return [
+    `On every Reqall write that accepts it pass session_id="${sessionLabel(state.sessionId)}". Keep subscriber separate.`,
+    hints.length ? `Recent outcomes for this project: ${hints.join(', ')}. Read before reuse and update matching records by ID.` : '',
+    v.failedWrites?.length ? 'Check failed record writes. Recover only matching items within approval or report the unresolved failure.' : '',
+    v.pending.length ? `Partial saves needing same-ID recovery: ${v.pending.join(', ')}.` : '',
+    v.commitments.length ? `Written intent IDs to reconcile: ${v.commitments.join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
+}
+
 function contextContract(state) {
   const evaluation = evaluateGuardrail(state);
   const status = evaluation.degraded
@@ -85,12 +112,14 @@ function contextContract(state) {
     'Successful standalone git add/commit/push is bookkeeping: keep context gating, but do not create a record or memory footer solely for it. Persist substantive findings, edits, tests and pending commitments.',
     'Reuse this host-bound identity for all recall and persistence; do not re-resolve mid-turn.',
     'Before any mutation on non-trivial work, call Reqall upsert_project, search, and list_records (status open).',
+    'If supported, also list all project procedures (kind proc, no status filter), skip inactive/archived, read and follow applicable steps. Save or correct reusable procedures before finishing.',
     'Use get_record, list_links, and impact when tracked behavior or relevant hits need detail.',
     'For agreed new behavior or architecture, use reqall:intend after context and before edits; skip routine fixes and chores.',
     `Session: ${state?.sessionId || 'unknown'}; work revision: ${state?.verification?.revision ?? 0}.`,
     'Successful Reqall tool-call IDs are captured automatically; free-form claims do not satisfy the guardrail.',
-    'Before the root turn ends, persist each meaningful outcome with upsert_record; links and SLEEP changes are supplemental. Read back each outcome with get_record and outgoing list_links, then verify with list_records. Same-ID upsert selects existing intent. Every written intent needs implements or open todo blocks coverage.',
+    'Before the root turn ends, persist each meaningful outcome with upsert_record; links and SLEEP changes are supplemental. Read back each outcome with get_record and outgoing list_links, then verify with list_records. Select existing intent by ID with its verified title and body. Metadata corrections do not select intent. Every written intent needs implements or open todo blocks coverage.',
     'Subagents may add notes, but the root agent owns final persistence.',
+    writeContext(state),
     intentContext(state),
   ];
   if (evaluation.degraded) {
@@ -109,6 +138,7 @@ function sessionStart(input) {
   }
   return hookContext('SessionStart', [
     'Reqall memory autopilot is installed.',
+    input.session_id ? `Use session_id="${sessionLabel(input.session_id)}" on Reqall writes that accept it.` : '',
     'For non-trivial work, retrieve project context before mutation and persist outcomes before the root turn ends.',
     'Hook state is isolated under PLUGIN_DATA; review hook trust with /hooks after plugin changes.',
   ].join(' '));
@@ -271,6 +301,10 @@ function isMutatingTool(input) {
     // Code-mode source is inert; Codex hooks every nested tool call separately.
     'functions.exec',
     'functions.wait',
+    'request_user_input',
+    'functions.request_user_input',
+    'request_user_input_async',
+    'functions.request_user_input_async',
   ]);
   if (safeHostTools.has(normalizedToolName)) return false;
   if (/^(apply_patch|edit|write)$/i.test(normalizedToolName)) return true;
@@ -300,7 +334,7 @@ function preToolUse(input) {
     );
   }
   if (evaluation.ok || evaluation.code === 12) {
-    if (reqallOperation(input.tool_name) === 'upsert_record') capturePersistenceStart(options(input, true), input.tool_use_id);
+    if (reqallOperation(input.tool_name) === 'upsert_record' && !input.agent_id) capturePersistenceStart(options(input, true), input.tool_use_id);
     return null;
   }
   return {
@@ -313,7 +347,7 @@ function preToolUse(input) {
 }
 
 function phaseForOperation(operation) {
-  if (['upsert_project', 'search', 'list_records', 'get_record', 'list_links', 'impact'].includes(operation)) return 'context';
+  if (['upsert_project', 'search', 'list_records', 'get_record', 'list_links', 'impact', 'check_project'].includes(operation)) return 'context';
   if (['upsert_record', 'upsert_link', 'sleep_apply'].includes(operation)) return 'persist';
   return 'document';
 }
@@ -371,8 +405,10 @@ async function postToolUse(input) {
       ? responseRecord(input.tool_response) : null;
     const kind = record?.kind ?? input.tool_input?.kind;
     const status = record?.status ?? input.tool_input?.status ?? 'open';
-    const intentWrite = operation === 'upsert_record'
+    const intentWrite = operation === 'upsert_record' && !isMetadataUpdate(input.tool_input)
       && ['spec', 'arch'].includes(kind) && ['open', 'active'].includes(status);
+    const failure = operation === 'upsert_record' && !success ? payload(input.tool_response) : null;
+    const duplicate = [failure?.error?.code, failure?.code, failure?.action].includes('duplicate_candidate');
     recordToolEvidence(options(input, true), {
       phase: intentWrite ? 'intent' : phaseForOperation(operation),
       operation,
@@ -385,6 +421,12 @@ async function postToolUse(input) {
       input: input.tool_input, result: input.tool_response,
     });
     if (success && record) recordIntent(options(input, true), record);
+    if (duplicate) {
+      return hookContext('PostToolUse', 'duplicate_candidate saved no record or links. Inspect candidates with get_record. Stay within approval and ask again if Check would change a different record. Update the same item by ID preserving existing details. Only for a genuinely different item retry with allow_duplicate: true if supported.');
+    }
+    if (operation === 'delete_link') {
+      return hookContext('PostToolUse', 'Verify link removal with list_links on the original endpoint. Report failures. Never repeat a deletion blindly.');
+    }
     if (!success && CONTEXT_OPERATIONS.includes(operation)) {
       const outage = classifyReqallOutage(input.tool_response);
       if (outage) {
@@ -406,6 +448,9 @@ async function postToolUse(input) {
     return null;
   }
 
+  // These calls remain context-gated. Only the actual tools run by a worker
+  // establish mutation/test evidence, never its launch or the root's plan.
+  if (ORCHESTRATION_TOOLS.has(input.tool_name)) return null;
   const mutation = isMutatingTool(input);
   const operational = mutation && isGitBookkeeping(input, success);
   const test = mutation && !operational && isShellToolName(input.tool_name)
@@ -442,7 +487,7 @@ function subagentStart(input) {
     : evaluation.code === 12 || evaluation.ok ? 'complete' : 'incomplete';
   return hookContext(
     'SubagentStart',
-    `Reqall context is ${contextStatus}. Use the parent task's project context, report concrete findings to the root, and do not claim final persistence; the root agent owns it.`,
+    `Reqall context is ${contextStatus}. Project: ${state?.project || 'use parent binding'}. ${writeContext(state)} Report concrete findings to the root, and do not claim final persistence; the root agent owns it.`,
   );
 }
 
@@ -453,10 +498,26 @@ function subagentStop(input) {
       kind: 'subagent-stop',
       sourceId: input.agent_id,
       message: `Subagent ${input.agent_type || 'worker'} stopped; root should review its result.`,
-      digest: valueDigest(input.last_assistant_message || ''),
+      digest: input.last_assistant_message ? valueDigest(input.last_assistant_message) : null,
     });
   }
   return { continue: true };
+}
+
+function reminderDue(input, idle) {
+  const minutes = Number(idle ? process.env.REQALL_IDLE_PERSIST_INTERVAL_MIN : process.env.REQALL_PERSIST_INTERVAL_MIN);
+  const interval = Number.isFinite(minutes) && minutes > 0 ? minutes * 60000 : 0;
+  if (!interval) return !idle;
+  let due = false;
+  updateSession(options(input), session => {
+    const field = idle ? 'idleReminderAt' : 'workReminderAt';
+    const now = Date.now();
+    if (now - (session[field] || 0) >= interval) {
+      session[field] = now;
+      due = true;
+    }
+  });
+  return due;
 }
 
 function stop(input) {
@@ -468,9 +529,32 @@ function stop(input) {
       systemMessage: `Reqall degraded mode: ${evaluation.reason}. The final response must disclose that Reqall context and persistence did not run.`,
     };
   }
-  if (evaluation.ok || evaluation.code === 10) return { continue: true };
-
   const active = input.stop_hook_active === true;
+  if (!state) return { continue: true };
+  if (state.linkChecks?.length && (!hasPersistenceActivity(state) || evaluation.ok)) {
+    const edge = state.linkChecks[0];
+    const reason = `Verify the link from ${edge.source_table}#${edge.source_id} to ${edge.target_table}#${edge.target_id} with list_links. Report unresolved repairs. No extra record is needed.`;
+    if (active || !markStopContinuation(options(input, true)).newlyIssued) return { continue: true, systemMessage: reason };
+    return { decision: 'block', reason: `${CONTINUATION_MARKER} ${reason}` };
+  }
+  if (!hasPersistenceActivity(state)) {
+    if (active || state.stopContinuationIssuedAt) return { continue: true };
+    const delegated = state.notes.some(note => note.kind === 'subagent-stop' && note.digest);
+    if (!delegated && (state.evidence.length || !reminderDue(input, true))) return { continue: true };
+    if (!markStopContinuation(options(input, true)).newlyIssued) return { continue: true };
+    const action = delegated
+      ? 'The root should review delegated findings and persist only new durable knowledge.'
+      : 'Check for decisions worth saving from this conversation.';
+    return {
+      decision: 'block',
+      reason: `${CONTINUATION_MARKER} ${action} If none, finish without writing. ${writeContext(state)}`,
+    };
+  }
+  if (evaluation.ok) return { continue: true };
+  if (!active && !state.stopContinuationIssuedAt && !state.verification.commitments.length
+      && !state.verification.pending.length && !state.verification.failedWrites?.length && !reminderDue(input, false)) {
+    return { continue: true, systemMessage: `Reqall persistence remains incomplete (${evaluation.reason}).` };
+  }
   if (evaluation.code === 13 && !active) {
     state = beginGuardrail({
       ...options(input, false),
@@ -495,7 +579,7 @@ function stop(input) {
       : 'Repair only the missing evidence below, then verify with project list_records. Reuse saved outcomes; rewrite only for new work, changed content or partial-save recovery. Do not invent records or links to satisfy the guardrail. Capture any substantive finding discovered during recovery.';
   return {
     decision: 'block',
-    reason: `${CONTINUATION_MARKER} ${action} ${intentContext(state)} Current guardrail status: ${evaluation.reason}.`,
+    reason: `${CONTINUATION_MARKER} ${action} ${writeContext(state)} ${intentContext(state)} Current guardrail status: ${evaluation.reason}.`,
   };
 }
 

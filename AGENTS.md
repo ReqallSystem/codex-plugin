@@ -21,6 +21,7 @@ with host-specific prefixes, but they correspond to these operations:
 - `reqall:upsert_link`
 - `reqall:list_links`
 - `reqall:impact`
+- `reqall:check_project` (when available, on request)
 - `reqall:sleep_candidates`
 - `reqall:sleep_apply`
 - `reqall:delete_record` (only if user explicitly asks)
@@ -40,6 +41,7 @@ Use the bundled skills when available:
 - `reqall:persist` - persist all meaningful session outcomes
 - `reqall:triage` - classify and prioritize incoming issues or requests
 - `reqall:review` - review and update open records
+- `reqall:check` - on request, investigate missing links between specs, work and tests
 - `reqall:sleep` - run knowledge-graph maintenance
 
 The automatic flow below is still mandatory even when skills are not exposed
@@ -132,6 +134,10 @@ Project selection changes apply to future work only; no record migration is perf
    as hint.
 4. Call `reqall:list_records` with `project_id` and `status: "open"` to
    surface active work.
+   If supported, separately list all pages of `kind: "proc"` without a
+   status filter. Skip inactive and archived procedures. Read and follow
+   applicable procedures within the user's scope. Restore them after resume
+   or compaction as needed.
 5. If touching a specific file or component, perform an additional targeted
    search for that path/component before editing.
 6. Call `reqall:get_record` for top relevant hits when details matter.
@@ -157,7 +163,8 @@ Skip read-only, no-op, and formatting-only actions.
 
 Run this before the final user-facing answer.
 
-1. Enumerate distinct work items completed in the turn.
+1. Enumerate distinct work items completed in the turn. Include procedures
+   established, corrected or retired, even if no code changed.
 2. For each meaningful item, call `reqall:upsert_record` with appropriate
    `kind`, `status`, `title`, and `body`.
 3. Link related records with `reqall:upsert_link` when relationships are
@@ -172,7 +179,7 @@ Never rely on the user to remind you to persist.
 
 Reconcile agreed intent with the actual outcomes: `implements` for completed
 work, `tests` for verification, and an open follow-up linked with `blocks`
-for remaining gaps. Use `work`, `info`, and inline `links` only if the host's
+for remaining gaps. Use `work`, `info`, `proc`, and inline `links` only if the host's
 Reqall tool schema supports them; otherwise retain the defaults below.
 The final outcome write must follow the latest mutation/test, and verification
 must follow the latest record write. An open spec/arch intent write alone is
@@ -186,16 +193,49 @@ not final persistence.
 - Follow-up task -> `kind: "todo"`, `status: "open"`
 - Architecture decision -> `kind: "arch"`, `status: "resolved"`
 - New or updated spec -> `kind: "spec"`, `status: "open"`
+- New test scenario -> `kind: "test"`, `status: "open"`
+- Agreed architecture awaiting implementation -> `kind: "arch"`, `status: "open"`
+- Temporary progress -> `kind: "work"`, active until resolved
+- Lasting reference -> `kind: "info"`, active
+- Recurring procedure -> `kind: "proc"`, active until inactive
 - Test/build evidence -> `kind: "test"`, `status: "resolved"` when final,
   or `status: "active"` when ongoing
 - Trivial/no-op -> skip
 
 ## Title Conventions
 
-- Issues: `BUG:`, `TASK:`, `BLOCKER:`, `QUESTION:`
-- Specs/architecture: `ARCH:`, `API:`, `AUTH:`, `DATA:`, `UI:`
+- Issues: `BUG:`, `TASK:`, `BLOCKER:`
+- Specs/architecture: `SPEC:`, `ARCH:`, `API:`, `AUTH:`, `DATA:`, `UI:`
+- Procedures and progress logs use `PROC:` and `WORK:`
 - Features/refactors: `FEAT:`, `REFACTOR:`
 - Verification: `TEST:`
+
+## Procedures and writes
+
+Keep one procedure per recurring action, written as numbered steps or
+pseudocode. Search first, correct steps by ID, and set obsolete procedures
+inactive. Fall back to info if supported, otherwise keep the steps in an
+appropriate outcome. Standing rules belong in project instructions.
+
+Search before creating any record. Use the supplied `codex:<session>` label
+on every write whose schema accepts `session_id`. Inspect `duplicate_candidate`
+with get_record. No record or links were saved. Merge the same item by ID,
+preserving its details. Only retry a distinct item with `allow_duplicate: true`
+when supported. Compare deduplicated results with the requested kind, status
+and links. Correct mismatches by ID within the approved scope and verify.
+Omit secrets and unrelated private data. Accept automatic
+redaction, including `[redacted:high_entropy]`, without trying to restore it.
+See [write rules](skills/persist/references/writes.md).
+
+## Check on request
+
+Use [Check](skills/check/SKILL.md) only when requested. If check_project is
+unavailable, say so and stop. Investigate evidence and blockers, show the
+proposed changes and audience, and ask before writing. Only apply approved
+changes. Confirm the checkout matches the target before using local evidence.
+Ask again if recovery would change an unapproved record.
+Never invent a link or write a filler record. Rerun the same check
+and report counts before and after. Use review for open-record triage.
 
 ## Safety
 
@@ -211,7 +251,9 @@ not final persistence.
 ## Verified persistence additions (2026.9.10)
 
 Consulted spec/arch reads are hints, not commitments. Select agreed existing
-intent with a same-ID upsert preserving verified fields. Written commitments
+intent with a same-ID upsert including its verified title, body, kind and
+status. A kind or status correction alone selects no new intent and cannot
+cover an unrelated edit. Written commitments
 require outcome → intent `implements` or open gap todo → intent `blocks` edges.
 Every current-revision outcome needs exact record and complete outgoing link
 readback; inspect all pages. Then list records scoped to the project.

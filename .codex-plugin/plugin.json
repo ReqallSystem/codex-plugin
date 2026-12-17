@@ -1,6 +1,6 @@
 {
   "name": "reqall",
-  "version": "2026.10.4",
+  "version": "2026.12.1",
   "description": "Persistent semantic memory workflows for Codex agents",
   "author": {
     "name": "ReqallSystem",
@@ -23,7 +23,7 @@
   "interface": {
     "displayName": "Reqall",
     "shortDescription": "Project memory for Codex",
-    "longDescription": "Reqall adds memory workflows to Codex: sign in with the Reqall connector, gather relevant project records before work, persist completed work, triage incoming issues, review open records, and maintain the knowledge graph.",
+    "longDescription": "Reqall adds memory workflows to Codex: sign in with the Reqall connector, gather relevant project records before work, persist completed work, triage incoming issues, review open records, follow procedures, check links between specs, work and tests, and maintain the knowledge graph.",
     "developerName": "ReqallSystem",
     "category": "Productivity",
     "capabilities": [

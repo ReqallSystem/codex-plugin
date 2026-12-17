@@ -130,3 +130,26 @@ test('real hook processes bind, poll next turn, inject updates, and unsubscribe 
   await invoke('SessionEnd', { turn_id: undefined });
   assert.deepEqual(calls.map(c => c.name), ['subscribe_project', 'poll_subscriptions', 'poll_subscriptions', 'unsubscribe_project']);
 });
+
+test('codex attribution suppresses only self events from this session', async t => {
+  const h = setup(t);
+  h.set([event(1, { actor: 'self', session_id: 'codex:session-1' }),
+    event(2, { actor: 'self', session_id: 'claude:session-1' }),
+    event(3, { actor: 'other', session_id: 'codex:session-1' })]);
+  const updates = await subscriptionTurn(h.options, h.client);
+  assert.doesNotMatch(updates, /record #101/);
+  assert.match(updates, /record #102/);
+  assert.match(updates, /record #103/);
+});
+
+test('REQALL_URL accepts a server origin and explicit MCP URLs retain precedence', async () => {
+  const env = { REQALL_API_KEY: 'fixture', REQALL_URL: 'https://example.org/base/' };
+  const urls = [];
+  const fetcher = async url => { urls.push(url); return { ok: false, status: 503 }; };
+  await subscriptionClient(env, fetcher)('poll_subscriptions', {});
+  await subscriptionClient({ ...env, REQALL_MCP_URL: 'https://mcp.example.org/custom' }, fetcher)('poll_subscriptions', {});
+  assert.deepEqual(urls, ['https://example.org/base/mcp', 'https://mcp.example.org/custom']);
+  for (const REQALL_URL of ['broken url', 'http://example.org', 'https://user:pass@example.org']) {
+    assert.equal(subscriptionClient({ ...env, REQALL_URL }), null);
+  }
+});

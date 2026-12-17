@@ -66,3 +66,10 @@ test('final persistence must follow all observed work and verify the latest reco
   assert.equal(evaluateGuardrail(state(evidence('upsert_record', { phase: 'intent' }), verify)).code, 12);
   assert.equal(evaluateGuardrail(state(write, verify, evidence('mutation', { source: 'manual' }))).ok, true);
 });
+
+test('echoed write attribution is distinct from a running shell handle', () => {
+  assert.equal(isSuccessfulToolResponse({ structuredContent: { ok: true, data: {
+    record: { id: 12 }, session_id: 'codex:session-1',
+  } } }), true);
+  for (const session_id of [42, '42']) assert.equal(isSuccessfulToolResponse({ session_id }), false);
+});

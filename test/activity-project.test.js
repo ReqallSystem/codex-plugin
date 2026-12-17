@@ -30,7 +30,7 @@ test('CLI helpers reuse the exact hook session binding and retain operation over
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, new RegExp(`Project: ${project}`));
   }
-  for (const command of ['persist', 'context', 'pre-edit', 'review', 'project']) {
+  for (const command of ['persist', 'context', 'pre-edit', 'review', 'check', 'project']) {
     const invoke = (extra = [], overrides = {}) => {
       const result = runNode(HELPER, [command, '--task', 'continue implementation', '--file', 'src/test.js', ...extra], {
         cwd, env: { ...env, ...overrides },

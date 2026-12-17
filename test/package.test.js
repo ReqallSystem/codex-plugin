@@ -33,3 +33,16 @@ test('distributed plugin references resolve and enforcement hooks stay synchrono
     assert.ok(existsSync(join(ROOT, manifest.skills, skill, 'agents/openai.yaml')), skill);
   }
 });
+
+test('Check is explicitly invoked and all distributed skill references resolve', () => {
+  const root = join(ROOT, json('.codex-plugin/plugin.json').skills);
+  const config = readFileSync(join(root, 'check/agents/openai.yaml'), 'utf8');
+  assert.match(config, /^  allow_implicit_invocation: false$/m);
+  assert.match(config, /value: "reqall"/);
+  for (const skill of readdirSync(root)) {
+    const body = readFileSync(join(root, skill, 'SKILL.md'), 'utf8');
+    for (const [, path] of body.matchAll(/\]\(([^)#]+\.md)(?:#[^)]*)?\)/g)) {
+      if (!path.includes('://')) assert.ok(existsSync(join(root, skill, path)), `${skill}: ${path}`);
+    }
+  }
+});

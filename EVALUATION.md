@@ -1,3 +1,33 @@
+# Feature list v3 review — 2026-12-16
+
+Compared the December feature list in `../plugins` with changes since the
+October project naming update in `../claude-plugin`. The Codex source version
+is 2026.12.1. The [README](README.md#capability-status) describes coverage
+and which steps depend on agent judgment or server support.
+
+The local suite exercises real Codex hook subprocesses with fixture inputs.
+It covers read-only Check, procedure lookup separate from open work, duplicate
+recovery guidance, redacted readbacks, session labels, project isolation,
+status-only closures and bounded reminders. Package checks cover skill
+metadata and relative references. The Check helper prints instructions only.
+
+The follow-up to the local Claude review replays read-only delegation across
+turns, worker writes, declined approval requests, metadata maintenance and
+standalone link repair. Regression cases also cover failed writes after
+verification, JSON text errors, mismatched duplicate statuses, echoed session
+labels and SLEEP summary reuse. The mismatched status is a compatibility
+fixture. The sibling server source updates an explicitly requested status
+on exact repeats.
+
+The connected tool schema during this review lacked `check_project`, `proc`,
+`info`, `allow_duplicate` and write attribution. Before a release, exercise
+Check on a supporting server with an open blocker, a missing test and a
+declined correction. Confirm the report changes only for approved repairs.
+Also verify procedure recall after compaction and update a stale step by ID.
+No live installation or publication was performed.
+
+---
+
 # Hermes port — 2026-09-10
 
 Prepared source version 2026.9.10 from the Hermes evaluation. Implemented typed

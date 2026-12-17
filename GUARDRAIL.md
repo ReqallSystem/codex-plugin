@@ -25,6 +25,10 @@ Context requires successful calls to:
 - `search`
 - `list_records`
 
+The optional `kind: "proc"` query is separate from the open-record lookup.
+It cannot unlock mutation by itself. `check_project` is a read operation.
+Neither call is mandatory on older servers.
+
 Final persistence requires a successful outcome `upsert_record` after the
 latest observed mutation/test, followed by exact `get_record` and outgoing `list_links` readbacks for
 every current-revision outcome, then a project-scoped `list_records`. A subsequent edit, test, or record write makes the
@@ -110,6 +114,15 @@ When an event includes a turn ID, pointer fallback is permitted only when the
 pointer has that same turn ID. A delayed event from an older turn is discarded
 rather than being written into the session's newer current task.
 
+Stop looks for actual edits, tests, record writes and unfinished work.
+Approval questions, updates to the plan and worker launches do not advance
+the work revision. A worker report alone can prompt one review within its
+turn. It cannot invalidate verified work or create debt for a later turn.
+Worker edits and tests still count. A worker's record needs a same-ID root
+write and normal verification before it can cover the work.
+The CLI diagnostic still evaluates the full non-trivial task contract.
+Chat reminders are opt-in. See the README for interval settings.
+Successful SLEEP changes require an updated maintenance summary.
 At `Stop`, the root turn is continued at most once. A second incomplete stop
 reports the gap without continuing again. This bounds the lifecycle loop while
 still giving the agent a chance to complete persistence.
@@ -131,6 +144,18 @@ current batch needs matching project/kind/status/title/body fingerprints and
 complete outgoing link pagination. Explicit endpoint tables and relationships
 are checked, and written/selected intent must have an `implements` edge or an
 open todo `blocks` edge. Read-only consultation never selects a commitment.
+Kind or status corrections by ID in Check or Review do not select new intent.
+They need exact readbacks and cannot cover separate edits, tests or commitments.
+Existing commitments retain their coverage requirements.
+Recent outcome hints contain up to 20 session-local record IDs and kinds,
+filtered by project. Only trusted readbacks qualify as verification.
+An exact deduplication goes through normal verification. A duplicate candidate
+is a failed write and supplies no evidence of a saved record or links.
+Unconfirmed writes are matched to retries by record ID, candidate ID or
+digests of title and kind. Prior verified records cannot clear them.
+An unexpected returned kind or status requires same-ID correction.
+Standalone link repairs prompt for missing endpoint readback within the
+turn without demanding another record.
 
 Empty complete outgoing lists are valid. A separate link between current outcomes
 is proved once at its source; if the source is not current, the target needs

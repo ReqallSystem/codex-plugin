@@ -5,6 +5,9 @@ description: Classify incoming issues or requests, gather structured details, an
 
 # Triage Incoming Issue
 
+Before writing, follow the [Reqall write rules](../persist/references/writes.md)
+for session_id, redaction, record reuse and duplicate_candidate recovery.
+
 Classify a new issue or request, gather missing details, check for
 duplicates, and create a durable Reqall record.
 
@@ -14,9 +17,9 @@ duplicates, and create a durable Reqall record.
 | --- | --- | --- | --- |
 | Bug report | issue | BUG: | P0-P2 based on impact |
 | Feature request | spec | FEAT: | P2-P4 typically |
-| Account or billing | issue | ACCOUNT: | P1-P2 typically |
-| How-to or docs gap | todo | DOCS: | P3-P4 typically |
-| Integration question | issue | INTEG: | P2-P3 typically |
+| Account or billing | issue | TASK: | P1-P2 typically |
+| How-to or docs gap | todo | TASK: | P3-P4 typically |
+| Integration question | issue | TASK: | P2-P3 typically |
 
 ## Priority Scale
 

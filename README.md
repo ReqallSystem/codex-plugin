@@ -9,10 +9,39 @@ Reqall gives Codex a repeatable memory workflow:
 3. Capture concrete tool, mutation, subagent, and verification evidence.
 4. Persist outcomes and reconcile intent before the root turn ends.
 
-The September 2026 compatibility review, fixes, and validation boundaries are
-documented in [EVALUATION.md](EVALUATION.md).
+## December update
+
+Version 2026.12.1 targets the [Reqall feature list v3](https://github.com/ReqallSystem/plugins/blob/main/doc/FEATURES.md).
+See [EVALUATION.md](EVALUATION.md) for validation boundaries.
+
+- Invoke [**Reqall Check**](skills/check/SKILL.md) to find specs
+  missing implementation or tests, unlinked work and unresolved blockers.
+  Codex investigates the evidence, asks before repairs and compares the
+  server's counts before and after. Check uses local evidence only for a
+  matching checkout. Changing the approved target requires renewed approval.
+  A link alone cannot prove a test passed.
+  Without `check_project`, the skill reports that limitation and stops.
+- Context asks Codex to fetch **project procedures** across all
+  statuses, skip inactive and archived entries and follow applicable steps.
+  Document and Persist maintain one numbered `PROC:` record per action.
+  Older servers skip lookup and use `info` when available.
+- To **reuse records**, hooks surface recent project outcome IDs and flag
+  `duplicate_candidate` failures. The [write rules](skills/persist/references/writes.md)
+  explain how to preserve existing details, handle server redaction and
+  distinguish an exact duplicate from an unsaved candidate.
 
 ## Capability Status
+
+| Feature list v3 | Coverage with trusted hooks |
+| --- | --- |
+| F1–F2 Install and sign in | Plugin config supplies the connector and hosted MCP declaration. Codex handles sign-in. For self-hosting, configure the MCP endpoint and hook URL separately. |
+| F3 Status | Partial. Guardrail status reports local project and work state. Verify access through Codex or a Reqall read. |
+| F4–F6 Context, recall and intent | Hooks gate mutations on the three context calls. Skills guide targeted searches, impact checks, procedure lookup and intent selection. |
+| F7–F9 Notes, persistence and reconciliation | Hooks track edits and tests and verify outcome readbacks and intent links. Codex chooses meaningful content and maintains procedures. |
+| F10–F11 Pending work and noise | Stop checks observed activity and pending writes. Codex must identify decisions and findings from conversation or read-only research. |
+| F12–F13 Context loss and delegation | Partial. Hooks restore intent and outcome IDs and mark delegated results for root review. No automatic pre-compaction write. |
+| F14 Updates | Automatic polling with an explicit API key. OAuth-only sessions use available subscription tools through the context skill. |
+| F15–F18 Triage, Review, SLEEP and Check | Agent-guided workflows. Check and SLEEP require explicit invocation and server support. |
 
 The plugin uses Codex lifecycle hooks from the default `hooks/hooks.json`
 location. No `hooks` field is required in `.codex-plugin/plugin.json`.
@@ -38,7 +67,7 @@ trust them, and start a new session.
 - `.app.json` - registered Reqall connector for interactive login
 - `.mcp.json` - Codex plugin MCP server declaration
 - `hooks/hooks.json` and `scripts/reqall-hook.mjs` - lifecycle automation
-- `skills/` - context, intent, documentation, persistence, triage, review, and SLEEP
+- `skills/` - context, intent, documentation, persistence, triage, review, Check, and SLEEP
   workflows with `agents/openai.yaml` metadata
 - `AGENTS.md` - host-independent workflow policy
 - `scripts/reqall-guardrail.mjs` - guardrail diagnostics and manual controls
@@ -137,8 +166,8 @@ milestones:
 `reqall:intend` reuses or creates a spec/arch only for agreed behavior or
 architecture. At persistence, link completed outcomes with `implements`,
 tests with `tests`, and remaining gaps with `blocks`. Skills use `work`,
-`info`, and inline `links` when the host exposes those schema features;
-older connectors keep using the supported issue/todo/arch/spec/test kinds.
+`info`, `proc`, and inline `links` when the host exposes those schema features.
+Older connectors keep using the supported issue/todo/arch/spec/test kinds.
 
 `PostToolUse` stores the Codex tool-call ID, normalized operation, timestamp,
 success flag, and hashes of the input/result. User prompts are represented by
@@ -168,10 +197,15 @@ used by Bash-style tools and the current unified `exec_command` `cmd` input,
 including the known `functions.exec_command` namespace. Unknown namespaces
 remain default-deny even when their final segment resembles a safe host tool.
 
-At `Stop`, an incomplete non-trivial root turn receives one continuation
-prompt. If the continuation still cannot persist, the hook reports the gap and
-allows the turn to end rather than looping indefinitely. Subagents contribute
-notes, but never satisfy or own final root persistence.
+At `Stop`, observed work or an incomplete record write can trigger one
+continuation. Reading and consulting specs alone stay quiet. The root owns
+final persistence. A delegated report can prompt a one-time review without
+creating a persistent obligation. Actual worker edits and tests still count.
+A second incomplete stop reports the gap and ends the turn.
+Set `REQALL_PERSIST_INTERVAL_MIN` to a positive number to space ordinary work
+reminders across turns (default 0, no throttle). Pending intent and partial
+saves still prompt. Set `REQALL_IDLE_PERSIST_INTERVAL_MIN` to enable occasional
+chat-only decision reminders (default 0, disabled).
 
 If a trusted `PostToolUse` result for a context operation clearly reports an
 authentication, network, or upstream service outage, the current turn enters
@@ -216,7 +250,11 @@ node ./scripts/reqall-codex-plugin.mjs pre-edit --file src/auth.ts --task "fix f
 node ./scripts/reqall-codex-plugin.mjs document --tool edit --files src/auth.ts,tests/auth.test.ts --summary "tightened retry backoff"
 node ./scripts/reqall-codex-plugin.mjs persist --task "fix flaky auth retry" --tests "npm test"
 node ./scripts/reqall-codex-plugin.mjs review --scope open
+node ./scripts/reqall-codex-plugin.mjs check --rule spec_tested
 ```
+
+The helper prints a workflow checklist. The Check skill runs the server
+report. The separate `reqall-guardrail check` command diagnoses local evidence.
 
 After the current scoped package is published, the same commands are available
 without a checkout using an explicit package selector:
@@ -279,8 +317,12 @@ Automatic polling uses the existing optional `REQALL_API_KEY`. It never reads
 Codex OAuth files. OAuth-only installations use the connected subscription tools
 explicitly through the context skill; automatic polling/cleanup is unavailable
 without a hook credential. Set `REQALL_SUBSCRIPTIONS=0` to disable automatic
-polling. Self-hosted deployments set `REQALL_MCP_URL` to their HTTPS MCP endpoint
+polling. Set `REQALL_URL` to the self-hosted server base URL for hooks, which
+append `/mcp`. An explicit `REQALL_MCP_URL` takes precedence as the full MCP endpoint
 (loopback HTTP is also accepted). Redirects are refused to protect credentials.
+Point the hooks and Codex MCP connection at the same server. These environment
+variables only affect hook polling. A different server may use the same project
+ID for unrelated records.
 
 Polls request five events, use `ack: false` / `ack_cursor` on supporting servers,
 and retain excess events locally for following turns. Rendered context contains
@@ -288,17 +330,20 @@ record/event IDs and actions, not record bodies or titles. Unknown subscription
 tools disable polling once per session; transient failures retry next turn.
 Old servers that ignore acknowledgement fields retain at-most-once semantics
 on a lost response. Notifications are background context: fetch before relying
-on them. The server currently reports account-level `actor: self`, which cannot
-identify a writing session. Ambiguous events are retained; only an explicit
-matching event `session_id` is suppressed. This avoids hiding another session's
-edit to a record we also wrote, but own-write echoes remain possible.
+on them. Hooks supply a bounded `codex:<session>` label for writes whose
+schema accepts `session_id`. The subscriber remains the raw session ID.
+Only self events with that label or the exact legacy session ID are suppressed.
+Ambiguous events remain visible, so older servers can echo this session's writes.
 
 ## Verified persistence (2026.9.10)
 
 PreToolUse snapshots the work revision before outcome writes. Trusted results
 retain record fingerprints, IDs, statuses and directed edges; Stop checks the
 complete current batch. New observed work invalidates older batches. A selected
-commitment is a same-ID intent upsert after reading and agreeing its criteria.
+commitment is a same-ID intent upsert including the verified title and body.
+Kind and status corrections alone cannot select intent or account for an
+unrelated edit. Failed writes and mismatched returned statuses require recovery
+even when a previous outcome passed verification.
 CLI status/check are diagnostic, not acknowledgement overrides. State format 4
 starts fresh when upgrading from earlier guardrail formats; upgrade in a new
 thread after persisting active work.

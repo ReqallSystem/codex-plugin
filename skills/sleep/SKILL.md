@@ -5,6 +5,9 @@ description: Compress project memory — consolidate, split, compact, skip, and 
 
 # SLEEP — compress project memory
 
+Before writing, follow the [Reqall write rules](../persist/references/writes.md)
+for session_id, redaction, record reuse and duplicate_candidate recovery.
+
 **Goal:** Preserve **knowledge** in a **minimal number of short, non-redundant records**.
 User invoked sleep → rewrite and delete are expected. Compression is the point.
 Knowledge = decisions, outcomes, constraints, IDs, contracts — not session prose.
@@ -12,6 +15,10 @@ Knowledge = decisions, outcomes, constraints, IDs, contracts — not session pro
 Ops (fixed names): `consolidate` · `split` · `compact` · `skip` · `crosslink` · `promote` · `discard` (when supported)
 
 Rate-limited ~once per 24h per project. **Modest progress is success** — do not boil the ocean.
+
+Keep reusable procedures as one active `proc` per action when supported.
+Update matching procedures by ID and retire obsolete ones as inactive.
+Use `info` for procedures on older servers when available.
 
 ## Decision table
 
@@ -77,7 +84,12 @@ If the required reads or operations are unavailable, omit the candidate this pas
 
 6. **Apply and verify** — one `reqall:sleep_apply` with the batch. No per-op confirmation. Follow the WORK review readbacks above before reporting success.
 
-7. **Persist outcome** — `reqall:upsert_record` with `kind: "todo"`, `status: "resolved"`, title `TASK: SLEEP maintenance`, body = applied counts + errors. Then `reqall:list_records` to verify. SLEEP ops alone do not satisfy session persistence.
+7. **Persist outcome** — Search the target project for the resolved todo
+   `TASK: SLEEP maintenance`. Read and update the matching record by ID with
+   `reqall:upsert_record`, keeping useful prior findings and summarizing the
+   latest counts and errors. Create it only if absent. Verify with
+   `get_record`, outgoing `list_links` and project `list_records` in that order.
+   SLEEP operations alone do not satisfy session persistence.
 
 8. **Report** — consolidated / compacted / split / crosslinked / skipped / promoted / discarded / errors. If candidates were capped: note to run again later.
 

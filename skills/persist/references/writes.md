@@ -1,9 +1,20 @@
 # Writing Reqall records
 
 - Search the destination project and kind before creating a record. Check
-  recent outcome IDs supplied by the hook. Read matches with `get_record`,
-  preserve their useful content and update the same item by ID. Skip unchanged
-  work that is already verified.
+  recent outcome IDs supplied by the hook.
+  When supported by the search schema, pass `include_body: true` and
+  `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
+  for lifecycle filters. Omit unsupported fields. Reuse complete hits.
+  For relevant hits, call `get_record` only if the body is missing,
+  `body_truncated: true` or the flag is absent.
+  Confirm the destination because search can return other projects.
+  Preserve useful content and update the same item by ID. Skip unchanged,
+  already verified work. Always perform
+  exact post-write readback even when search returned a complete body.
+- For `upsert_record`, use `project_id` or, when supported by the schema,
+  `project_name`. If passing both, use the same project. On updates,
+  `project_name` validates the existing project. Moving a record requires
+  an explicit destination `project_id`.
 - On every write whose schema accepts `session_id`, pass the hook's
   `codex:<session>` label, including link and maintenance writes. Inline links
   inherit it. Omit unsupported fields. Use the raw session ID as subscription

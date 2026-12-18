@@ -6,7 +6,12 @@ description: Capture a meaningful work item or new finding in Reqall during ongo
 # Document a Work Item
 
 Before writing, follow the [Reqall write rules](../persist/references/writes.md)
-for session_id, redaction, record reuse and duplicate_candidate recovery.
+for search options, project selection, session_id, redaction and duplicate recovery.
+
+For `upsert_record`, use `project_id` or, when supported by the schema,
+`project_name`. If passing both, use the same project. On updates,
+`project_name` validates the existing project. Moving a record requires
+an explicit destination `project_id`.
 
 Capture a durable behavior change, decision, bug, or useful verification while
 its details are fresh. Reuse the project bound during context; if context is
@@ -14,8 +19,13 @@ missing, use the context skill first.
 
 1. Identify what another session should learn: what changed or was discovered,
    why it matters, evidence, limitations and remaining work.
-2. Reuse a matching recalled record; search when coverage is unclear. Update it
-   rather than adding a duplicate. Classify bugs as issue, implementation or
+2. Reuse a matching recalled record; search when coverage is unclear.
+   When supported by the search schema, pass `include_body: true` and
+   `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
+   for lifecycle filters. Omit unsupported fields. Reuse complete hits.
+   For relevant hits, call `get_record` only if the body is missing,
+   `body_truncated: true` or the flag is absent.
+   Update matches by ID. Classify bugs as issue, implementation or
    follow-ups as todo, decisions as arch, requirements as spec, evidence as test.
    Use resolved for completed work and open for unresolved work.
    For a recurring action, search first and maintain one active `PROC:`

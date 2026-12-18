@@ -38,11 +38,12 @@ test('SessionStart and UserPromptSubmit inject a concise context contract', () =
   let output = parseJsonOutput(result);
   assert.equal(output.hookSpecificOutput.hookEventName, 'SessionStart');
   assert.match(output.hookSpecificOutput.additionalContext, /Reqall/i);
+  assert.match(output.hookSpecificOutput.additionalContext, /include_body: true.*schema.*body_truncated/);
 
   output = begin(box);
   assert.equal(output.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
   assert.match(output.hookSpecificOutput.additionalContext, /upsert_project/);
-  assert.match(output.hookSpecificOutput.additionalContext, /search/);
+  assert.match(output.hookSpecificOutput.additionalContext, /search.*include_body: true.*direction: "semantic"/);
   assert.match(output.hookSpecificOutput.additionalContext, /list_records/);
 });
 

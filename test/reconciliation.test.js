@@ -246,3 +246,13 @@ test('an earlier verified outcome survives a correction of that same record with
   h.read(active);
   assert.match(h.failure(), /metadata/);
 });
+
+test('name-only writes still require exact readback even after a complete search hit', () => {
+  const h = harness();
+  const record = h.record();
+  h.write(record, {}, { project_name: 'org/repo', kind: record.kind, title: record.title, body: record.body });
+  h.call('search', { include_body: true }, { results: [{ ...record, body_truncated: false }] });
+  assert.match(h.failure(), /get_record/);
+  h.read();
+  assert.equal(h.failure(), '');
+});

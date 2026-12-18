@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { searchGuidance, impactGuidance, writeGuidance } from './lib/tool-guidance.mjs';
 import { bindSubscription, sessionLabel, subscriptionTurn, subscriptionEnd } from './lib/subscriptions.mjs';
 import { isMetadataUpdate, payload } from './lib/reconciliation.mjs';
 
@@ -113,7 +114,7 @@ function contextContract(state) {
     'Reuse this host-bound identity for all recall and persistence; do not re-resolve mid-turn.',
     'Before any mutation on non-trivial work, call Reqall upsert_project, search, and list_records (status open).',
     'If supported, also list all project procedures (kind proc, no status filter), skip inactive/archived, read and follow applicable steps. Save or correct reusable procedures before finishing.',
-    'Use get_record, list_links, and impact when tracked behavior or relevant hits need detail.',
+    searchGuidance, impactGuidance, writeGuidance,
     'For agreed new behavior or architecture, use reqall:intend after context and before edits; skip routine fixes and chores.',
     `Session: ${state?.sessionId || 'unknown'}; work revision: ${state?.verification?.revision ?? 0}.`,
     'Successful Reqall tool-call IDs are captured automatically; free-form claims do not satisfy the guardrail.',
@@ -140,6 +141,7 @@ function sessionStart(input) {
     'Reqall memory autopilot is installed.',
     input.session_id ? `Use session_id="${sessionLabel(input.session_id)}" on Reqall writes that accept it.` : '',
     'For non-trivial work, retrieve project context before mutation and persist outcomes before the root turn ends.',
+    searchGuidance, impactGuidance, writeGuidance,
     'Hook state is isolated under PLUGIN_DATA; review hook trust with /hooks after plugin changes.',
   ].join(' '));
 }

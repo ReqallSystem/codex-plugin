@@ -6,7 +6,12 @@ description: Record agreed new behavior or architecture in Reqall before impleme
 # Record Agreed Intent
 
 Before writing, follow the [Reqall write rules](../persist/references/writes.md)
-for session_id, redaction, record reuse and duplicate_candidate recovery.
+for search options, project selection, session_id, redaction and duplicate recovery.
+
+For `upsert_record`, use `project_id` or, when supported by the schema,
+`project_name`. If passing both, use the same project. On updates,
+`project_name` validates the existing project. Moving a record requires
+an explicit destination `project_id`.
 
 Use after the user requests a specific behavior or accepts an approach, and
 after the normal context calls. Skip questions, exploration without agreed
@@ -15,9 +20,15 @@ do not ask for approval again when the user already authorized the work.
 
 1. Use the project and `project_id` from context. If missing, complete
    `upsert_project`, `search`, and `list_records` with `status: "open"` first.
-2. Search for the intended behavior or decision; read the best matching
-   spec/arch with `get_record`. Reuse it. Select an agreed existing commitment with a same-ID
-   `upsert_record` including the verified title, body, kind and status.
+2. Search for the intended behavior or decision.
+   When supported by the search schema, pass `include_body: true` and
+   `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
+   for lifecycle filters. Omit unsupported fields. Reuse complete hits.
+   For relevant hits, call `get_record` only if the body is missing,
+   `body_truncated: true` or the flag is absent.
+   Reuse the best matching spec or architecture record. Select an agreed
+   existing commitment with a same-ID `upsert_record`
+   including the verified title, body, kind and status.
    Reads and kind/status-only corrections do not select intent.
 3. If none fits, create one `spec` or `arch` with `status: "open"`. Describe
    the desired behavior, rationale, agreed scope, and acceptance criteria.
@@ -25,6 +36,9 @@ do not ask for approval again when the user already authorized the work.
 4. Link related records. Use inline `links` only if the exposed
    `upsert_record` schema supports it; otherwise use `upsert_link`. Inspect
    `list_links` and `impact` when changing tracked behavior.
+   Use `direction: "semantic"` on `impact` when supported by its schema
+   so specs traverse `implemented_by`, `tested_by`, `blocks`, `contains` and
+   `related`. Otherwise omit direction.
 5. Keep the record ID for final persistence. Report it briefly and proceed.
 
 Trusted hooks retain only spec/arch IDs and kinds from successful structured

@@ -14,8 +14,10 @@ link. It cannot establish implementation quality or a passing test run.
    say so and stop. Never simulate the server check with record and link lists.
 2. Use the explicit operation target or the exact host-bound project. If neither
    exists, use the [context identity contract](../context/SKILL.md#project-identity-contract).
-   Resolve its `project_id` with `reqall:upsert_project`.
-3. Run `reqall:check_project` with that ID. Pass `rule` only if requested.
+3. Run `reqall:check_project` with `project_id` or, when its schema supports
+   it, pass `project_name` directly. If both are supplied they must match.
+   Resolve a required missing ID with `reqall:upsert_project`. Pass `rule`
+   only if requested.
    Supported rules include `spec_implemented`, `spec_tested`, `spec_unblocked`,
    `work_implements` and `spec_open_implemented`. Report initial per-rule counts.
    Results depend on read access. On a view-only project, report and stop.

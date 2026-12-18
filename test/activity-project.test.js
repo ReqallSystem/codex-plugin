@@ -151,3 +151,20 @@ test('failed Git, compound commands and substantive prompts retain persistence',
     assert.equal(loadGuardrail({ cwd, env, sessionId: session_id, turnId: 'turn-1', allowCurrent: true }).nonTrivial, true);
   }
 });
+
+test('CLI guidance gates recall, impact and project selection on the connected schema', () => {
+  for (const command of ['context', 'pre-edit', 'document', 'persist', 'check']) {
+    const { status, stdout, stderr } = runNode(HELPER, [command, '--file', 'src/test.js']);
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /schema/);
+    if (command !== 'check') {
+      assert.match(stdout, /include_body: true.*max_body_chars: 2000.*status.*body_truncated/);
+    }
+    if (['context', 'pre-edit'].includes(command)) {
+      assert.match(stdout, /direction: "semantic".*omit direction/);
+    } else {
+      assert.match(stdout, /project_id.*project_name/);
+      if (command !== 'check') assert.match(stdout, /Moves require explicit project_id/);
+    }
+  }
+});

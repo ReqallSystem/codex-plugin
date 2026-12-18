@@ -132,6 +132,11 @@ Project selection changes apply to future work only; no record migration is perf
 2. Call `reqall:upsert_project` with that exact name and store `project_id`.
 3. Call `reqall:search` using the user task as query and the project name
    as hint.
+   When supported by the search schema, pass `include_body: true` and
+   `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
+   for lifecycle filters. Omit unsupported fields. Reuse complete hits.
+   For relevant hits, call `get_record` only if the body is missing,
+   `body_truncated: true` or the flag is absent.
 4. Call `reqall:list_records` with `project_id` and `status: "open"` to
    surface active work.
    If supported, separately list all pages of `kind: "proc"` without a
@@ -140,9 +145,12 @@ Project selection changes apply to future work only; no record migration is perf
    or compaction as needed.
 5. If touching a specific file or component, perform an additional targeted
    search for that path/component before editing.
-6. Call `reqall:get_record` for top relevant hits when details matter.
+6. Apply the same search options and body checks to pre-edit lookups.
 7. If changing existing tracked behavior, call `reqall:list_links` and
    `reqall:impact`.
+   Use `direction: "semantic"` on `impact` when supported by its schema
+   so specs traverse `implemented_by`, `tested_by`, `blocks`, `contains` and
+   `related`. Otherwise omit direction.
 8. Proceed with implementation using this context.
    For agreed new behavior or architecture, first reuse or create a spec/arch
    with `reqall:intend`. Skip intent records for routine fixes and chores.
@@ -217,6 +225,11 @@ pseudocode. Search first, correct steps by ID, and set obsolete procedures
 inactive. Fall back to info if supported, otherwise keep the steps in an
 appropriate outcome. Standing rules belong in project instructions.
 
+For `upsert_record`, use `project_id` or, when supported by the schema,
+`project_name`. If passing both, use the same project. On updates,
+`project_name` validates the existing project. Moving a record requires
+an explicit destination `project_id`.
+
 Search before creating any record. Use the supplied `codex:<session>` label
 on every write whose schema accepts `session_id`. Inspect `duplicate_candidate`
 with get_record. No record or links were saved. Merge the same item by ID,
@@ -229,8 +242,10 @@ See [write rules](skills/persist/references/writes.md).
 
 ## Check on request
 
-Use [Check](skills/check/SKILL.md) only when requested. If check_project is
-unavailable, say so and stop. Investigate evidence and blockers, show the
+Use [Check](skills/check/SKILL.md) only when requested. Use
+`project_id` or, when its schema supports it, `project_name` for `check_project`.
+If `check_project` is unavailable, say so and stop.
+Investigate evidence and blockers, show the
 proposed changes and audience, and ask before writing. Only apply approved
 changes. Confirm the checkout matches the target before using local evidence.
 Ask again if recovery would change an unapproved record.

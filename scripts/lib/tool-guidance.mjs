@@ -1,0 +1,4 @@
+// Codex sees the connected MCP schemas. Hooks and CLI helpers only supply guidance.
+export const searchGuidance = 'For search, pass include_body: true and max_body_chars: 2000, adding status (e.g. "open") only for lifecycle filters. Omit each option the tool schema lacks. Reuse complete hits. Fetch relevant hits with get_record only if the body is missing, body_truncated is true or the flag is absent.';
+export const impactGuidance = 'For tracked changes, call list_links and impact. Use direction: "semantic" on impact only when supported by its schema, otherwise omit direction.';
+export const writeGuidance = 'For upsert_record, use project_id or, when the schema supports it, project_name. If passing both, match them. On updates project_name validates the existing project. Moves require explicit project_id.';

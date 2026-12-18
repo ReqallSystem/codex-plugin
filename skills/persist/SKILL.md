@@ -6,7 +6,12 @@ description: Save and verify meaningful session outcomes in Reqall, reusing exis
 # Persist Meaningful Outcomes
 
 Before writing, follow the [Reqall write rules](references/writes.md)
-for session_id, redaction, record reuse and duplicate_candidate recovery.
+for search options, project selection, session_id, redaction and duplicate recovery.
+
+For `upsert_record`, use `project_id` or, when supported by the schema,
+`project_name`. If passing both, use the same project. On updates,
+`project_name` validates the existing project. Moving a record requires
+an explicit destination `project_id`.
 
 Save knowledge another session can use: changed behavior, why it changed,
 verification and its limits, decisions, and unresolved findings. Tool-call
@@ -16,6 +21,12 @@ completion is evidence, not a reason to create a record for every action.
 
 - Reuse the host-bound project and completed context. If unbound, apply the
   identity contract below and run upsert_project, search, and open list_records.
+- Search for matching outcomes before creating records.
+  When supported by the search schema, pass `include_body: true` and
+  `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
+  for lifecycle filters. Omit unsupported fields. Reuse complete hits.
+  For relevant hits, call `get_record` only if the body is missing,
+  `body_truncated: true` or the flag is absent.
 - Compare the actual outcomes with records recalled this turn. Update matching
   records; create a new one only for a distinct finding or work item. A release
   summary should not substitute for documenting substantive behavior changes.

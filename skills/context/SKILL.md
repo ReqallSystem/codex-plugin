@@ -18,6 +18,11 @@ Load project context from Reqall before starting non-trivial work.
    `project_id`.
 3. Call `reqall:search` with a natural-language query based on the user's
    task. Pass `project_name` so records from this project are prioritized.
+   When supported by the search schema, pass `include_body: true` and
+   `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
+   for lifecycle filters. Omit unsupported fields. Reuse complete hits.
+   For relevant hits, call `get_record` only if the body is missing,
+   `body_truncated: true` or the flag is absent.
 4. Call `reqall:list_records` with `project_id` and `status: "open"` to
    surface active issues, specs, and todos.
    When the kind enum includes `proc`, also call `reqall:list_records` for this
@@ -28,10 +33,13 @@ Load project context from Reqall before starting non-trivial work.
    steps by ID before finishing. Skip lookup on older servers.
 5. If touching a specific file or component, run an additional targeted
    search for that file path or component name before editing.
-6. Call `reqall:get_record` for highly relevant hits whose summaries are not
-   enough to guide the work.
+6. Apply the same search options and body checks to pre-edit lookups.
+   Confirm each hit belongs to the intended project before reuse.
 7. If changing existing tracked behavior, call `reqall:list_links` and
    `reqall:impact` for the relevant record.
+   Use `direction: "semantic"` on `impact` when supported by its schema
+   so specs traverse `implemented_by`, `tested_by`, `blocks`, `contains` and
+   `related`. Otherwise omit direction.
 8. Summarize relevant records, open items, and impact findings concisely.
 9. For agreed new behavior or architecture, use `reqall:intend` before
    implementation. Reuse an existing spec/arch when it already fits.

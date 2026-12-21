@@ -26,6 +26,17 @@ export const CONTEXT_OPERATIONS = Object.freeze([
   'list_records',
 ]);
 
+// A server that offers recall and unfinished answers the same context
+// questions as search and the open list_records listing in one call each.
+export const CONTEXT_EQUIVALENTS = Object.freeze({
+  recall: 'search',
+  unfinished: 'list_records',
+});
+
+export function isContextOperation(operation) {
+  return CONTEXT_OPERATIONS.includes(operation) || Object.hasOwn(CONTEXT_EQUIVALENTS, operation);
+}
+
 export const PERSIST_WRITE_OPERATIONS = Object.freeze([
   'upsert_record',
   'upsert_link',
@@ -52,6 +63,9 @@ const REQALL_OPERATIONS = Object.freeze([
   'sleep_apply',
   'search',
   'impact',
+  'recall',
+  'unfinished',
+  'implications',
 ]);
 
 const DEFAULT_MAX_AGE_MS = 8 * 60 * 60 * 1000;
@@ -503,7 +517,8 @@ export function evaluateGuardrail(state, env = process.env) {
 
   const successful = state.evidence.filter((entry) =>
     entry.success === true && entry.source === QUALIFYING_EVIDENCE_SOURCE);
-  const completedOperations = new Set(successful.filter(entry => !entry.procedureLookup).map(entry => entry.operation));
+  const completedOperations = new Set(successful.filter(entry => !entry.procedureLookup)
+    .map(entry => CONTEXT_EQUIVALENTS[entry.operation] ?? entry.operation));
   const missingContext = CONTEXT_OPERATIONS.filter((operation) => !completedOperations.has(operation));
   if (missingContext.length > 0) {
     const degradedEvidence = state.degraded?.source === QUALIFYING_EVIDENCE_SOURCE

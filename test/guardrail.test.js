@@ -46,6 +46,24 @@ function postReqall(box, operation, toolUseId, overrides = {}) {
   return runNode(HOOK, [], { ...box, input: hookInput('PostToolUse', common) });
 }
 
+test('recall and unfinished satisfy the context requirement in place of search and list_records', () => {
+  const box = sandbox();
+  assert.equal(begin(box).status, 0);
+  const check = () => runNode(GUARDRAIL, ['check', '--session', 'session-1', '--turn', 'turn-1'], box);
+
+  assert.equal(postReqall(box, 'upsert_project', 'intent-project').status, 0);
+  // implications answers a different question and is not context on its own.
+  assert.equal(postReqall(box, 'implications', 'intent-implications').status, 0);
+  assert.equal(postReqall(box, 'recall', 'intent-recall').status, 0);
+  let result = check();
+  assert.equal(result.status, 11);
+  assert.match(result.stderr + result.stdout, /list_records/);
+  assert.doesNotMatch(result.stderr + result.stdout, /successful [^.]*search/);
+
+  assert.equal(postReqall(box, 'unfinished', 'intent-unfinished').status, 0);
+  assert.equal(check().status, 12);
+});
+
 test('guardrail requires concrete context and persistence operations', () => {
   const box = sandbox();
   assert.equal(begin(box).status, 0);

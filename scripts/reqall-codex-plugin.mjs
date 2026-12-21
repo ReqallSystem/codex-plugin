@@ -73,8 +73,8 @@ function contextCommand(args) {
   printList('', [
     `Resolve project as \`${project}\`.`,
     'Call `reqall:upsert_project` and store `project_id`.',
-    `Call \`reqall:search\` using task/query \`${task || 'current task'}\`${file ? ` and file \`${file}\`` : ''}.`,
-    'Call `reqall:list_records` with `status: "open"`.',
+    `Call \`reqall:recall\` when the server offers it, otherwise \`reqall:search\`, using task/query \`${task || 'current task'}\`${file ? ` and file \`${file}\`` : ''}.`,
+    'Call `reqall:unfinished` when the server offers it, otherwise `reqall:list_records` with `status: "open"`.',
     'If supported, list all pages of kind proc without a status filter. Skip inactive/archived and read applicable procedures.',
     searchGuidance, impactGuidance,
     'For agreed new behavior or architecture, use `reqall:intend` before editing.',

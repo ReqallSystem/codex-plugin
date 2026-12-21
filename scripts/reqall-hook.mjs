@@ -5,7 +5,7 @@ import { isMetadataUpdate, payload } from './lib/reconciliation.mjs';
 
 import { readFileSync } from 'node:fs';
 import {
-  CONTEXT_OPERATIONS,
+  isContextOperation,
   capturePersistenceStart,
   PERSIST_WRITE_OPERATIONS,
   appendGuardrailNote,
@@ -112,7 +112,7 @@ function contextContract(state) {
     `Context status: ${status}.`,
     'Successful standalone git add/commit/push is bookkeeping: keep context gating, but do not create a record or memory footer solely for it. Persist substantive findings, edits, tests and pending commitments.',
     'Reuse this host-bound identity for all recall and persistence; do not re-resolve mid-turn.',
-    'Before any mutation on non-trivial work, call Reqall upsert_project, search, and list_records (status open).',
+    'Before any mutation on non-trivial work, call Reqall upsert_project, then recall and unfinished when the server offers them, otherwise search and list_records (status open).',
     'If supported, also list all project procedures (kind proc, no status filter), skip inactive/archived, read and follow applicable steps. Save or correct reusable procedures before finishing.',
     searchGuidance, impactGuidance, writeGuidance,
     'For agreed new behavior or architecture, use reqall:intend after context and before edits; skip routine fixes and chores.',
@@ -343,13 +343,13 @@ function preToolUse(input) {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
-      permissionDecisionReason: `Reqall context is required before mutation: ${evaluation.reason}. Call upsert_project, search, and list_records, then retry.`,
+      permissionDecisionReason: `Reqall context is required before mutation: ${evaluation.reason}. Call upsert_project, recall (or search), and unfinished (or list_records), then retry.`,
     },
   };
 }
 
 function phaseForOperation(operation) {
-  if (['upsert_project', 'search', 'list_records', 'get_record', 'list_links', 'impact', 'check_project'].includes(operation)) return 'context';
+  if (['upsert_project', 'search', 'list_records', 'get_record', 'list_links', 'impact', 'check_project', 'recall', 'unfinished', 'implications'].includes(operation)) return 'context';
   if (['upsert_record', 'upsert_link', 'sleep_apply'].includes(operation)) return 'persist';
   return 'document';
 }
@@ -429,7 +429,7 @@ async function postToolUse(input) {
     if (operation === 'delete_link') {
       return hookContext('PostToolUse', 'Verify link removal with list_links on the original endpoint. Report failures. Never repeat a deletion blindly.');
     }
-    if (!success && CONTEXT_OPERATIONS.includes(operation)) {
+    if (!success && isContextOperation(operation)) {
       const outage = classifyReqallOutage(input.tool_response);
       if (outage) {
         markGuardrailDegraded(options(input, true), {
@@ -575,7 +575,7 @@ function stop(input) {
   }
 
   const action = evaluation.code === 11
-    ? 'The root must complete Reqall context with upsert_project, search, and list_records before finishing.'
+    ? 'The root must complete Reqall context with upsert_project, recall (or search), and unfinished (or list_records) before finishing.'
     : evaluation.code === 13
       ? 'The root must begin a fresh Reqall task, reload context, and persist its outcome before finishing.'
       : 'Repair only the missing evidence below, then verify with project list_records. Reuse saved outcomes; rewrite only for new work, changed content or partial-save recovery. Do not invent records or links to satisfy the guardrail. Capture any substantive finding discovered during recovery.';

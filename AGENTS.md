@@ -21,6 +21,7 @@ with host-specific prefixes, but they correspond to these operations:
 - `reqall:upsert_link`
 - `reqall:list_links`
 - `reqall:impact`
+- `reqall:recall`, `reqall:unfinished`, `reqall:implications` (when available)
 - `reqall:check_project` (when available, on request)
 - `reqall:sleep_candidates`
 - `reqall:sleep_apply`
@@ -130,15 +131,20 @@ Read regular UTF-8 metadata files ≤64 KiB. Reqall YAML supports simple top-lev
 Project selection changes apply to future work only; no record migration is performed.
 
 2. Call `reqall:upsert_project` with that exact name and store `project_id`.
-3. Call `reqall:search` using the user task as query and the project name
-   as hint.
+3. When the server offers `reqall:recall`, call it with the user task as
+   query and the project name. It returns the relevant records with bodies
+   and linked records, and nothing when nothing is relevant: say so and
+   proceed, do not retry with `search`.
+   Otherwise call `reqall:search` using the user task as query and the
+   project name as hint.
    When supported by the search schema, pass `include_body: true` and
    `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
    for lifecycle filters. Omit unsupported fields. Reuse complete hits.
    For relevant hits, call `get_record` only if the body is missing,
    `body_truncated: true` or the flag is absent.
-4. Call `reqall:list_records` with `project_id` and `status: "open"` to
-   surface active work.
+4. When the server offers `reqall:unfinished`, call it with `project_id` to
+   surface blocking, blocked, open and unverified work. Otherwise call
+   `reqall:list_records` with `project_id` and `status: "open"`.
    If supported, separately list all pages of `kind: "proc"` without a
    status filter. Skip inactive and archived procedures. Read and follow
    applicable procedures within the user's scope. Restore them after resume
@@ -146,11 +152,13 @@ Project selection changes apply to future work only; no record migration is perf
 5. If touching a specific file or component, perform an additional targeted
    search for that path/component before editing.
 6. Apply the same search options and body checks to pre-edit lookups.
-7. If changing existing tracked behavior, call `reqall:list_links` and
+7. If changing existing tracked behavior, call `reqall:implications` when
+   the server offers it. Otherwise call `reqall:list_links` and
    `reqall:impact`.
    Use `direction: "semantic"` on `impact` when supported by its schema
-   so specs traverse `implemented_by`, `tested_by`, `blocks`, `contains` and
-   `related`. Otherwise omit direction.
+   so specs traverse `implemented_by`, `tested_by`, `blocks` and `contains`,
+   and list `related` records one hop out without following them further.
+   Otherwise omit direction.
 8. Proceed with implementation using this context.
    For agreed new behavior or architecture, first reuse or create a spec/arch
    with `reqall:intend`. Skip intent records for routine fixes and chores.

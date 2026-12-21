@@ -37,8 +37,9 @@ do not ask for approval again when the user already authorized the work.
    `upsert_record` schema supports it; otherwise use `upsert_link`. Inspect
    `list_links` and `impact` when changing tracked behavior.
    Use `direction: "semantic"` on `impact` when supported by its schema
-   so specs traverse `implemented_by`, `tested_by`, `blocks`, `contains` and
-   `related`. Otherwise omit direction.
+   so specs traverse `implemented_by`, `tested_by`, `blocks` and `contains`,
+   and list `related` records one hop out without following them further.
+   Otherwise omit direction.
 5. Keep the record ID for final persistence. Report it briefly and proceed.
 
 Trusted hooks retain only spec/arch IDs and kinds from successful structured

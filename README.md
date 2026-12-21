@@ -11,7 +11,7 @@ Reqall gives Codex a repeatable memory workflow:
 
 ## December update
 
-Version 2026.12.1 targets the [Reqall feature list v3](https://github.com/ReqallSystem/plugins/blob/main/doc/FEATURES.md).
+Version 2026.12.2 targets the [Reqall feature list v3](https://github.com/ReqallSystem/plugins/blob/main/doc/FEATURES.md).
 See [EVALUATION.md](EVALUATION.md) for validation boundaries.
 
 - Invoke [**Reqall Check**](skills/check/SKILL.md) to find specs

@@ -16,15 +16,25 @@ Load project context from Reqall before starting non-trivial work.
 
 2. Call `reqall:upsert_project` with the exact project name and save
    `project_id`.
-3. Call `reqall:search` with a natural-language query based on the user's
-   task. Pass `project_name` so records from this project are prioritized.
+3. When the server offers `reqall:recall`, call it with a natural-language
+   query based on the user's task and `project_name`. One call returns the
+   relevant records with their bodies and the records each is linked to. It
+   leaves out archived and inactive records and returns nothing when nothing
+   is relevant: say so and proceed, do not retry with `search`. If the result
+   has `project.found: false`, the name matched no readable project; check
+   the name before reusing records from other projects.
+   Otherwise call `reqall:search` with the same query. Pass `project_name` so
+   records from this project are prioritized.
    When supported by the search schema, pass `include_body: true` and
    `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
    for lifecycle filters. Omit unsupported fields. Reuse complete hits.
    For relevant hits, call `get_record` only if the body is missing,
    `body_truncated: true` or the flag is absent.
-4. Call `reqall:list_records` with `project_id` and `status: "open"` to
-   surface active issues, specs, and todos.
+4. When the server offers `reqall:unfinished`, call it with `project_id`. One
+   call returns what is blocking, blocked, open or in progress, then specs
+   marked done that have no implementation, no test or an open blocker.
+   Otherwise call `reqall:list_records` with `project_id` and `status: "open"`
+   to surface active issues, specs, and todos.
    When the kind enum includes `proc`, also call `reqall:list_records` for this
    project with `kind: "proc"` and no status filter. Page by `offset` through
    `total`. Skip inactive and archived records. Fetch each applicable procedure
@@ -35,11 +45,14 @@ Load project context from Reqall before starting non-trivial work.
    search for that file path or component name before editing.
 6. Apply the same search options and body checks to pre-edit lookups.
    Confirm each hit belongs to the intended project before reuse.
-7. If changing existing tracked behavior, call `reqall:list_links` and
-   `reqall:impact` for the relevant record.
+7. If changing existing tracked behavior, call `reqall:implications` for the
+   relevant record when the server offers it. It returns what is `affected`,
+   what the record is `governed_by`, and `see_also` (records only related to
+   it). Otherwise call `reqall:list_links` and `reqall:impact`.
    Use `direction: "semantic"` on `impact` when supported by its schema
-   so specs traverse `implemented_by`, `tested_by`, `blocks`, `contains` and
-   `related`. Otherwise omit direction.
+   so specs traverse `implemented_by`, `tested_by`, `blocks` and `contains`,
+   and list `related` records one hop out without following them further.
+   Otherwise omit direction.
 8. Summarize relevant records, open items, and impact findings concisely.
 9. For agreed new behavior or architecture, use `reqall:intend` before
    implementation. Reuse an existing spec/arch when it already fits.
@@ -57,7 +70,7 @@ automatically. Do not substitute a free-form `mark-context` claim.
 ## When To Minimize
 
 - Simple Q&A: run only a targeted search when useful.
-- No search results: say no relevant records were found and proceed.
+- No recall or search results: say no relevant records were found and proceed.
 - No open records: omit the open-record summary.
 
 ## Failure Mode

@@ -2,7 +2,7 @@
 
 Compared the December feature list in `../plugins` with changes since the
 October project naming update in `../claude-plugin`. The Codex source version
-is 2026.12.1. The [README](README.md#capability-status) describes coverage
+is 2026.12.2. The [README](README.md#capability-status) describes coverage
 and which steps depend on agent judgment or server support.
 
 The local suite exercises real Codex hook subprocesses with fixture inputs.

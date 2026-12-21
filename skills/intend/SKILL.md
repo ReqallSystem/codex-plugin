@@ -34,8 +34,9 @@ do not ask for approval again when the user already authorized the work.
    the desired behavior, rationale, agreed scope, and acceptance criteria.
    Keep sub-scopes in its body rather than creating a record per step.
 4. Link related records. Use inline `links` only if the exposed
-   `upsert_record` schema supports it; otherwise use `upsert_link`. Inspect
-   `list_links` and `impact` when changing tracked behavior.
+   `upsert_record` schema supports it; otherwise use `upsert_link`. When changing
+   tracked behavior, call `implications` when the server offers it; otherwise
+   inspect `list_links` and `impact`.
    Use `direction: "semantic"` on `impact` when supported by its schema
    so specs traverse `implemented_by`, `tested_by`, `blocks` and `contains`,
    and list `related` records one hop out without following them further.

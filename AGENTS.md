@@ -23,6 +23,7 @@ with host-specific prefixes, but they correspond to these operations:
 - `reqall:impact`
 - `reqall:recall`, `reqall:unfinished`, `reqall:implications` (when available)
 - `reqall:check_project` (when available, on request)
+- `reqall:dream_sample` (when available, on request)
 - `reqall:sleep_candidates`
 - `reqall:sleep_apply`
 - `reqall:delete_record` (only if user explicitly asks)
@@ -43,6 +44,7 @@ Use the bundled skills when available:
 - `reqall:triage` - classify and prioritize incoming issues or requests
 - `reqall:review` - review and update open records
 - `reqall:check` - on request, investigate missing links between specs, work and tests
+- `reqall:dream` - on request, sample project memory and propose practical and wild dream records
 - `reqall:sleep` - run knowledge-graph maintenance
 
 The automatic flow below is still mandatory even when skills are not exposed
@@ -214,6 +216,7 @@ not final persistence.
 - Temporary progress -> `kind: "work"`, active until resolved
 - Lasting reference -> `kind: "info"`, active
 - Recurring procedure -> `kind: "proc"`, active until inactive
+- Speculative Dream proposal (on request only) -> `kind: "dream"`, `status: "open"` (kept as `active` in SLEEP)
 - Test/build evidence -> `kind: "test"`, `status: "resolved"` when final,
   or `status: "active"` when ongoing
 - Trivial/no-op -> skip
@@ -223,6 +226,7 @@ not final persistence.
 - Issues: `BUG:`, `TASK:`, `BLOCKER:`
 - Specs/architecture: `SPEC:`, `ARCH:`, `API:`, `AUTH:`, `DATA:`, `UI:`
 - Procedures and progress logs use `PROC:` and `WORK:`
+- Dreams use `DREAM:` (practical/counterfactual) and `WILD:` (speculative leap)
 - Features/refactors: `FEAT:`, `REFACTOR:`
 - Verification: `TEST:`
 
@@ -259,6 +263,17 @@ changes. Confirm the checkout matches the target before using local evidence.
 Ask again if recovery would change an unapproved record.
 Never invent a link or write a filler record. Rerun the same check
 and report counts before and after. Use review for open-record triage.
+
+## Dream on request
+
+Use [Dream](skills/dream/SKILL.md) only when requested. Call `dream_sample`
+without calling `upsert_project` first; if `dream_sample` is unavailable, say
+so and stop. Never request `include_dreams: true` outside Dream and SLEEP.
+When `project.can_write` is `true`, complete normal context calls before
+saving `dream` records with `related`-only links; skip `duplicate_candidate`
+without passing `allow_duplicate: true`, never edit non-`dream` records, and
+never pull cross-project material into shared or public projects. Speculative
+`dream` writes do not cover substantive code edits or satisfy intent commitments.
 
 ## Safety
 

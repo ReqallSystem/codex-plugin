@@ -34,11 +34,17 @@ test('distributed plugin references resolve and enforcement hooks stay synchrono
   }
 });
 
-test('Check is explicitly invoked and all distributed skill references resolve', () => {
+test('Check and Dream are explicitly invoked and all distributed skill references resolve', () => {
   const root = join(ROOT, json('.codex-plugin/plugin.json').skills);
-  const config = readFileSync(join(root, 'check/agents/openai.yaml'), 'utf8');
-  assert.match(config, /^  allow_implicit_invocation: false$/m);
-  assert.match(config, /value: "reqall"/);
+  for (const name of ['check', 'dream']) {
+    const config = readFileSync(join(root, `${name}/agents/openai.yaml`), 'utf8');
+    assert.match(config, /^  allow_implicit_invocation: false$/m, name);
+    assert.match(config, /value: "reqall"/, name);
+  }
+  const sleep = readFileSync(join(root, 'sleep/SKILL.md'), 'utf8');
+  assert.match(sleep, /## DREAM review policy/);
+  assert.match(sleep, /\bkeep_dream\b/);
+  assert.match(sleep, /Never promote a dream to `spec` or `arch` without[\s\S]*explicit user confirmation/);
   for (const skill of readdirSync(root)) {
     const body = readFileSync(join(root, skill, 'SKILL.md'), 'utf8');
     for (const [, path] of body.matchAll(/\]\(([^)#]+\.md)(?:#[^)]*)?\)/g)) {

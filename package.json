@@ -1,7 +1,7 @@
 {
   "name": "@reqall/codex-plugin",
-  "version": "2026.12.2",
-  "description": "Reqall memory autopilot for Codex with lifecycle hooks, MCP context, persistence, procedures, triage, review, Check, and SLEEP workflows",
+  "version": "2026.12.3",
+  "description": "Reqall memory autopilot for Codex with lifecycle hooks, MCP context, persistence, procedures, triage, review, Check, Dream, and SLEEP workflows",
   "type": "module",
   "homepage": "https://github.com/ReqallSystem/codex-plugin",
   "repository": {

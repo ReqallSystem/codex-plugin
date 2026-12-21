@@ -66,6 +66,7 @@ const REQALL_OPERATIONS = Object.freeze([
   'recall',
   'unfinished',
   'implications',
+  'dream_sample',
 ]);
 
 const DEFAULT_MAX_AGE_MS = 8 * 60 * 60 * 1000;
@@ -239,6 +240,7 @@ export function beginGuardrail({
       else delete session.workflows[previous.project];
       // Only carry identifiers for reuse. A hint never counts as verification.
       const saved = Object.entries(v.outcomes)
+        .filter(([, out]) => out.kind !== 'dream')
         .sort(([, a], [, b]) => a.writtenAt - b.writtenAt)
         .map(([id, out]) => ({ project: previous.project, id: Number(id), kind: out.kind }));
       session.recent = [...(session.recent || []).filter(old =>
@@ -329,6 +331,7 @@ export function recordToolEvidence(options, entry) {
     at: timestamp(),
     phase: entry.phase || 'document',
     ...(entry.operation === 'list_records' && entry.input?.kind === 'proc' ? { procedureLookup: true } : {}),
+    ...(entry.skippedDreamDuplicate ? { skippedDreamDuplicate: true } : {}),
     operation: entry.operation.trim(),
     toolName: typeof entry.toolName === 'string' ? entry.toolName.slice(0, 160) : '',
     toolUseId: entry.toolUseId.trim().slice(0, 200),
@@ -502,7 +505,9 @@ function hasWork(v) {
 
 export function hasPersistenceActivity(state) {
   return hasWork(state.verification) || state.evidence.some(entry =>
-    entry.source === QUALIFYING_EVIDENCE_SOURCE && entry.operation === REQUIRED_PERSIST_OPERATION);
+    entry.source === QUALIFYING_EVIDENCE_SOURCE
+    && entry.operation === REQUIRED_PERSIST_OPERATION
+    && !entry.skippedDreamDuplicate);
 }
 
 export function evaluateGuardrail(state, env = process.env) {
@@ -547,7 +552,7 @@ export function evaluateGuardrail(state, env = process.env) {
   const trusted = state.evidence.filter((entry) => entry.source === QUALIFYING_EVIDENCE_SOURCE);
   const lastWorkIndex = trusted.findLastIndex((entry) => ['mutation', 'test'].includes(entry.operation));
   const lastWriteIndex = trusted.findLastIndex((entry) => entry.success
-    && entry.operation === REQUIRED_PERSIST_OPERATION && entry.phase !== 'intent');
+    && entry.operation === REQUIRED_PERSIST_OPERATION && entry.phase !== 'intent' && !entry.skippedDreamDuplicate);
   if (lastWriteIndex === -1 || lastWriteIndex <= lastWorkIndex) {
     return {
       ok: false,
@@ -556,7 +561,7 @@ export function evaluateGuardrail(state, env = process.env) {
     };
   }
   const lastRecordWriteIndex = trusted.findLastIndex((entry) => entry.success
-    && entry.operation === REQUIRED_PERSIST_OPERATION);
+    && entry.operation === REQUIRED_PERSIST_OPERATION && !entry.skippedDreamDuplicate);
   const verified = trusted
     .slice(lastRecordWriteIndex + 1)
     .some((entry) => entry.success && entry.operation === 'list_records');

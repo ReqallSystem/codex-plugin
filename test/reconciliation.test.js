@@ -256,3 +256,86 @@ test('name-only writes still require exact readback even after a complete search
   h.read();
   assert.equal(h.failure(), '');
 });
+
+test('speculative dreams cannot cover substantive work or commitments, and skipped duplicate dreams do not block', () => {
+  const h = harness();
+  // A dream-only run where every attempt returns duplicate_candidate leaves no pending write failures.
+  h.call(
+    'upsert_record',
+    { project_id: 7, kind: 'dream', title: 'DREAM: existing' },
+    { error: { code: 'duplicate_candidate', candidates: [{ id: 30 }] } },
+    { success: false },
+  );
+  assert.deepEqual(h.state.verification.failedWrites ?? [], []);
+
+  const dream = h.record(30, 'dream', 'open');
+  h.write(dream, {}, { project_id: 7, kind: 'dream', status: 'open', title: dream.title, body: dream.body });
+  h.read(dream);
+  assert.equal(h.failure(), '');
+  // Skipped duplicate_candidate after a saved dream also leaves verification clean.
+  h.call(
+    'upsert_record',
+    { project_id: 7, kind: 'dream', title: 'DREAM: existing 2' },
+    { error: { code: 'duplicate_candidate', candidates: [{ id: 30 }] } },
+    { success: false },
+  );
+  assert.equal(h.failure(), '');
+
+  // A failed dream create whose retry returns duplicate_candidate reconciles only that bound-project failure.
+  h.call('upsert_record', { project_id: 7, kind: 'dream', title: 'DREAM: flaky' }, { error: { code: 'timeout' } }, { success: false });
+  assert.match(h.failure(), /unconfirmed/);
+  // Another project's duplicate_candidate (by id or project_name) must not clear the bound project's failure.
+  h.call('upsert_record', { project_id: 99, kind: 'dream', title: 'DREAM: flaky' }, { error: { action: 'duplicate_candidate', candidates: [{ id: 88 }] } }, { success: false });
+  assert.match(h.failure(), /unconfirmed/);
+  h.call('upsert_record', { project_name: 'other/repo', kind: 'dream', title: 'DREAM: flaky' }, { error: { action: 'duplicate_candidate', candidates: [{ id: 89 }] } }, { success: false });
+  assert.match(h.failure(), /unconfirmed/);
+  h.call('upsert_record', { project_id: 7, kind: 'dream', title: 'DREAM: flaky' }, { error: { action: 'duplicate_candidate', candidates: [{ id: 30 }] } }, { success: false });
+  assert.deepEqual(h.state.verification.failedWrites ?? [], []);
+  assert.equal(h.failure(), '');
+
+  // Deduplicating onto a SLEEP-kept active dream does not require reopening it to open.
+  const kept = h.record(32, 'dream', 'active');
+  h.call('upsert_record', { project_id: 7, kind: 'dream', status: 'open', title: kept.title, body: kept.body }, { action: 'deduplicated', record: kept });
+  h.read(kept);
+  assert.equal(h.failure(), '');
+
+  // Deduplicating a dream create onto an existing non-dream record reconciles a prior failed attempt without converting it or selecting intent.
+  const existingSpec = h.record(33, 'spec', 'open');
+  h.call('upsert_record', { project_id: 7, kind: 'dream', title: existingSpec.title }, { error: { code: 'timeout' } }, { success: false });
+  assert.match(h.failure(), /unconfirmed/);
+  h.call('upsert_record', { project_id: 7, kind: 'dream', status: 'open', title: existingSpec.title, body: existingSpec.body }, { action: 'deduplicated', record: existingSpec });
+  assert.deepEqual(h.state.verification.commitments, []);
+  assert.deepEqual(h.state.verification.pending, []);
+  assert.equal(h.failure(), '');
+
+  // An unsuccessful or link-incomplete non-dream deduplication stays recorded as an explicit failure.
+  h.call('upsert_record', { project_id: 7, kind: 'dream', status: 'open', title: existingSpec.title, body: existingSpec.body, links: [edge(33, 10, 'related')] }, { action: 'deduplicated', record: existingSpec }, { success: true });
+  assert.match(h.failure(), /unconfirmed/);
+  h.call('upsert_record', { project_id: 7, kind: 'dream', status: 'open', title: existingSpec.title, body: existingSpec.body }, { action: 'deduplicated', record: existingSpec });
+  assert.equal(h.failure(), '');
+
+  // Cross-turn carry-over of a failed dream-only create clears carry-only revision when skipped on the next turn.
+  const carry = harness();
+  carry.call('upsert_record', { project_id: 7, kind: 'dream', title: 'DREAM: carry' }, { error: { code: 'timeout' } }, { success: false });
+  carry.state.verification.revision = 1;
+  carry.call('upsert_record', { project_id: 7, kind: 'dream', title: 'DREAM: carry' }, { error: { code: 'duplicate_candidate', candidates: [{ id: 30 }] } }, { success: false });
+  assert.equal(carry.state.verification.revision, 0);
+  assert.deepEqual(carry.state.verification.failedWrites ?? [], []);
+
+  // A non-dream failure targeting the bound project_id with a mistyped project_name is still remembered.
+  h.call('upsert_record', { project_id: 7, project_name: 'wrong/name', kind: 'todo', title: 'TASK: mistyped' }, { error: { code: 'project_mismatch' } }, { success: false });
+  assert.match(h.failure(), /unconfirmed/);
+  h.write(h.record(34, 'todo', 'resolved'), {}, { project_id: 7, kind: 'todo', title: 'TASK: mistyped', body: 'ok' });
+  h.read(h.record(34, 'todo', 'resolved'));
+  assert.equal(h.failure(), '');
+
+  // After a code mutation, a dream write alone cannot satisfy persistence.
+  h.call('mutation', {}, {});
+  const dream2 = h.record(31, 'dream', 'open');
+  h.write(dream2, {}, { project_id: 7, kind: 'dream', status: 'open', title: dream2.title, body: dream2.body });
+  h.read(dream2);
+  assert.match(h.failure(), /metadata|dream/);
+  h.write();
+  h.read();
+  assert.equal(h.failure(), '');
+});

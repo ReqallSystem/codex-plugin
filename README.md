@@ -11,8 +11,18 @@ Reqall gives Codex a repeatable memory workflow:
 
 ## December update
 
-Version 2026.12.2 targets the [Reqall feature list v3](https://github.com/ReqallSystem/plugins/blob/main/doc/FEATURES.md).
+Version 2026.12.3 targets the [Reqall feature list v4](https://github.com/ReqallSystem/plugins/blob/main/doc/FEATURES.md).
 See [EVALUATION.md](EVALUATION.md) for validation boundaries.
+
+- Invoke [**Reqall Dream**](skills/dream/SKILL.md) to sample a diverse
+  cross-section of project memory and generate practical improvements,
+  counterfactuals (`DREAM:`), and speculative leaps (`WILD:`). On writable
+  projects dreams are saved as `dream` records linked `related` to their
+  sources (skipping duplicates and never editing existing records); on
+  read-only projects they are displayed without writing. Without `dream_sample`,
+  the skill says so and stops. SLEEP reviews unreviewed dreams (`promote`,
+  `keep_dream`, `discard`), asking confirmation before promoting to `spec` or
+  `arch`.
 
 - Invoke [**Reqall Check**](skills/check/SKILL.md) to find specs
   missing implementation or tests, unlinked work and unresolved blockers.
@@ -32,7 +42,7 @@ See [EVALUATION.md](EVALUATION.md) for validation boundaries.
 
 ## Capability Status
 
-| Feature list v3 | Coverage with trusted hooks |
+| Feature list v4 | Coverage with trusted hooks |
 | --- | --- |
 | F1–F2 Install and sign in | Plugin config supplies the connector and hosted MCP declaration. Codex handles sign-in. For self-hosting, configure the MCP endpoint and hook URL separately. |
 | F3 Status | Partial. Guardrail status reports local project and work state. Verify access through Codex or a Reqall read. |
@@ -41,7 +51,7 @@ See [EVALUATION.md](EVALUATION.md) for validation boundaries.
 | F10–F11 Pending work and noise | Stop checks observed activity and pending writes. Codex must identify decisions and findings from conversation or read-only research. |
 | F12–F13 Context loss and delegation | Partial. Hooks restore intent and outcome IDs and mark delegated results for root review. No automatic pre-compaction write. |
 | F14 Updates | Automatic polling with an explicit API key. OAuth-only sessions use available subscription tools through the context skill. |
-| F15–F18 Triage, Review, SLEEP and Check | Agent-guided workflows. Check and SLEEP require explicit invocation and server support. |
+| F15–F19 Triage, Review, SLEEP, Check and Dream | Agent-guided workflows. Check, Dream and SLEEP require explicit invocation and server support; `dream_sample` is allowlisted read-only and speculative `dream` writes never mask substantive code work. |
 
 The plugin uses Codex lifecycle hooks from the default `hooks/hooks.json`
 location. No `hooks` field is required in `.codex-plugin/plugin.json`.
@@ -67,7 +77,7 @@ trust them, and start a new session.
 - `.app.json` - registered Reqall connector for interactive login
 - `.mcp.json` - Codex plugin MCP server declaration
 - `hooks/hooks.json` and `scripts/reqall-hook.mjs` - lifecycle automation
-- `skills/` - context, intent, documentation, persistence, triage, review, Check, and SLEEP
+- `skills/` - context, intent, documentation, persistence, triage, review, Check, Dream, and SLEEP
   workflows with `agents/openai.yaml` metadata
 - `AGENTS.md` - host-independent workflow policy
 - `scripts/reqall-guardrail.mjs` - guardrail diagnostics and manual controls

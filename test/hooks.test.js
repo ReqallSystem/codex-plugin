@@ -854,3 +854,32 @@ test('successful SLEEP maintenance needs a fresh summary and permits reusing its
   verify(updated);
   assert.deepEqual(event('Stop', { stop_hook_active: true }), { continue: true });
 });
+
+test('Dream sample is read-only and duplicate-only dream runs finish without blocking Stop', () => {
+  const box = sandbox();
+  begin(box, '$dream');
+  const preSample = invoke(box, 'PreToolUse', {
+    tool_name: 'mcp__reqall__dream_sample',
+    tool_use_id: 'dream-sample-1',
+    tool_input: { project_name: 'org/repo' },
+  });
+  assert.equal(preSample.status, 0);
+  assert.equal(preSample.stdout.trim(), '', 'dream_sample must be allowed before context');
+
+  const { event, tool } = reviewSession();
+  const input = { project_id: 7, kind: 'dream', title: 'DREAM: existing' };
+  // Transient timeout followed by skipped duplicate_candidate with no successful writes must not block Stop.
+  tool('reqall:upsert_record', input, { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: { code: 'timeout' } }) }] });
+  const error = { action: 'duplicate_candidate', candidates: [{ id: 42, title: 'DREAM: existing' }] };
+  const reply = tool('reqall:upsert_record', input, { content: [{ type: 'text', text: JSON.stringify({ ok: false, error }) }] });
+  assert.match(reply.hookSpecificOutput.additionalContext, /Skip this dream/);
+  assert.deepEqual(event('Stop'), { continue: true });
+
+  // After a verified outcome, a skipped non-dream deduplication must not demand another list_records.
+  const done = reviewSession();
+  done.call('upsert_record', done.rec, { record: done.rec });
+  done.verify(done.rec);
+  const existingSpec = { id: 55, project_id: 7, kind: 'spec', status: 'open', title: 'SPEC: existing', body: 'Existing' };
+  done.call('upsert_record', { project_id: 7, kind: 'dream', status: 'open', title: existingSpec.title, body: existingSpec.body }, { action: 'deduplicated', record: existingSpec });
+  assert.deepEqual(done.event('Stop'), { continue: true });
+});

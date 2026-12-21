@@ -36,7 +36,7 @@ export function isMetadataUpdate(input = {}) {
 
 // A rejected create has no saved ID. Remember only digests and candidate IDs
 // so another successful write cannot silently discharge the failed attempt.
-function rememberFailure(v, input, error) {
+function rememberFailure(v, input, error, toolUseId = null) {
   const candidates = Array.isArray(error?.candidates) ? error.candidates.map(c => c?.id).filter(validId) : [];
   const failure = {
     id: validId(input.id) ? input.id : null,
@@ -44,9 +44,17 @@ function rememberFailure(v, input, error) {
     title: input.title ? hash(input.title) : null,
     metadata: isMetadataUpdate(input),
     candidates,
+    ...(toolUseId ? { toolUseId } : {}),
   };
   v.failedWrites ||= [];
-  if (!v.failedWrites.some(item => hash(item) === hash(failure))) v.failedWrites.push(failure);
+  const signature = f => hash([f.id, f.kind, f.title, f.metadata, f.candidates]);
+  if (!v.failedWrites.some(item => signature(item) === signature(failure))) v.failedWrites.push(failure);
+  else if (toolUseId) {
+    const existing = v.failedWrites.find(item => signature(item) === signature(failure));
+    if (existing) {
+      existing.toolUseIds = [...new Set([...(existing.toolUseIds || (existing.toolUseId ? [existing.toolUseId] : [])), toolUseId])];
+    }
+  }
 }
 
 function matchesRetry(failure, input, rec) {
@@ -66,6 +74,37 @@ function requestLinkCheck(state, edge) {
       || !['implements', 'blocks', 'tests', 'related', 'parent'].includes(edge.relationship)) return;
   state.linkChecks ||= [];
   if (!state.linkChecks.some(item => hash(item) === hash(edge))) state.linkChecks.push(edge);
+}
+
+function reconcileSkippedDreamFailure(state, v, input) {
+  if (!v.failedWrites || !input.title || validId(input.id)) return;
+  const dreamKind = hash('dream');
+  const dreamTitle = hash(input.title);
+  const reconciledIds = new Set();
+  v.failedWrites = v.failedWrites.filter(f => {
+    const matches = f.id === null && !f.metadata && f.kind === dreamKind && f.title === dreamTitle;
+    if (matches) {
+      if (f.toolUseId) reconciledIds.add(f.toolUseId);
+      for (const tid of f.toolUseIds || []) reconciledIds.add(tid);
+    }
+    return !matches;
+  });
+  if (reconciledIds.size && Array.isArray(state.evidence)) {
+    for (const item of state.evidence) {
+      if (reconciledIds.has(item.toolUseId) && item.operation === 'upsert_record' && !item.success) {
+        item.skippedDreamDuplicate = true;
+      }
+    }
+  }
+  if (!v.failedWrites.length && !v.hasSubstantiveWork && !v.commitments.length && !v.pending.length
+      && !Object.keys(v.outcomes).length && !Object.keys(v.corrections || {}).length) {
+    v.revision = 0;
+  }
+}
+
+export function isDuplicateCandidate(data) {
+  const error = data?.error ?? data;
+  return [error?.code, error?.action, data?.code, data?.action].includes('duplicate_candidate');
 }
 
 export function observeVerification(state, entry, input = {}, result) {
@@ -140,14 +179,36 @@ export function observeVerification(state, entry, input = {}, result) {
   const revision = v.starts[entry.toolUseId];
   delete v.starts[entry.toolUseId];
   const error = data?.error ?? data;
-  if (!same || (input.id !== undefined && input.id !== rec.id)
-      || error?.code === 'duplicate_candidate' || error?.action === 'duplicate_candidate') {
+  const duplicate = isDuplicateCandidate(data);
+  if (!same || (input.id !== undefined && input.id !== rec.id) || duplicate) {
     const projectId = input.project_id ?? rec?.project_id;
-    if (projectId == null || projectId === v.projectId) rememberFailure(v, input, error);
+    const inProject = projectId == null || projectId === v.projectId;
+    const nameMatches = input.project_name == null || input.project_name === state.project;
+    // Speculative dreams intentionally skip duplicate_candidate without retrying;
+    // reconcile only matching bound-project failed create attempts for the same title.
+    if (duplicate && input.kind === 'dream') {
+      if (inProject && nameMatches) reconcileSkippedDreamFailure(state, v, input);
+      return;
+    }
+    if (inProject) rememberFailure(v, input, error, entry.toolUseId);
     return;
   }
   const expected = input.links;
   const links = data.link_results ?? data.links;
+  const linksOk = !Array.isArray(expected) || (expected.length <= 20 && Array.isArray(links)
+    && links.length === expected.length && links.every(l => ['created', 'existing'].includes(l.action) && !l.error && l.ok !== false));
+  // A dream create deduplicating onto an existing non-dream record must be
+  // skipped without converting the existing record or selecting it as intent.
+  if (data.action === 'deduplicated' && input.kind === 'dream' && !validId(input.id) && rec.kind !== 'dream') {
+    if (entry.success && linksOk) {
+      reconcileSkippedDreamFailure(state, v, input);
+      entry.skippedDreamDuplicate = true;
+    } else {
+      entry.skippedDreamDuplicate = false;
+      rememberFailure(v, input, error, entry.toolUseId);
+    }
+    return;
+  }
   if (Array.isArray(expected)) {
     v.required[rec.id] ||= [];
     v.explicitIncoming ||= {};
@@ -162,15 +223,17 @@ export function observeVerification(state, entry, input = {}, result) {
       }
     }
   }
-  const linksOk = !Array.isArray(expected) || (expected.length <= 20 && Array.isArray(links)
-    && links.length === expected.length && links.every(l => ['created', 'existing'].includes(l.action) && !l.error && l.ok !== false));
   const metadata = isMetadataUpdate(input);
   const commitment = v.commitments.includes(rec.id) || (!metadata &&
     (rec.kind === 'spec' || (rec.kind === 'arch' && rec.status !== 'resolved')));
   // A deduplicated record can have the right text but the wrong status.
   // Readback of the server's own response cannot prove the requested change.
+  // Exception: a deduplicated dream already kept `active` by SLEEP must not be reopened to `open`.
+  const keptDreamDedup = data.action === 'deduplicated' && rec.kind === 'dream' && input.kind === 'dream'
+    && rec.status === 'active' && input.status === 'open';
   const requested = v.corrections?.[rec.id] || {};
   for (const field of ['status', 'kind']) {
+    if (field === 'status' && keptDreamDedup) continue;
     if (input[field] !== undefined && input[field] !== rec[field]) requested[field] = hash(input[field]);
   }
   const mismatch = (v.corrections?.[rec.id] && input.id !== rec.id)
@@ -197,7 +260,8 @@ export function observeVerification(state, entry, input = {}, result) {
     delete v.outcomes[rec.id];
   } else {
     const prior = v.outcomes[rec.id];
-    const maintenance = metadata && !(prior && !prior.maintenance && prior.revision === revision && prior.kind === rec.kind);
+    const maintenance = rec.kind === 'dream'
+      || (metadata && !(prior && !prior.maintenance && prior.revision === revision && prior.kind === rec.kind));
     v.outcomes[rec.id] = { revision: revision ?? -1, writtenAt: seq, fingerprint: recordFingerprint(rec),
       maintenance, kind: rec.kind, status: rec.status, readAt: 0, links: null, linksAt: 0, incoming: null, incomingAt: 0 };
   }
@@ -211,7 +275,7 @@ export function verificationFailure(v) {
   const current = Object.entries(v.outcomes).filter(([, o]) => o.revision === v.revision);
   if (!current.length) return 'upsert_record outcomes must cover the current work revision (PreToolUse snapshot required)';
   if (v.hasSubstantiveWork && current.every(([, out]) => out.maintenance)) {
-    return 'metadata corrections alone cannot cover substantive work. Save the actual outcome';
+    return 'metadata corrections or speculative dreams alone cannot cover substantive work. Save the actual outcome';
   }
   const covered = new Set();
   for (const [id, out] of current) {

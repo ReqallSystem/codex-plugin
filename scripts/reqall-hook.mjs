@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { searchGuidance, impactGuidance, writeGuidance } from './lib/tool-guidance.mjs';
 import { bindSubscription, sessionLabel, subscriptionTurn, subscriptionEnd } from './lib/subscriptions.mjs';
-import { isMetadataUpdate, payload } from './lib/reconciliation.mjs';
+import { isDuplicateCandidate, isMetadataUpdate, payload } from './lib/reconciliation.mjs';
 
 import { readFileSync } from 'node:fs';
 import {
@@ -349,7 +349,7 @@ function preToolUse(input) {
 }
 
 function phaseForOperation(operation) {
-  if (['upsert_project', 'search', 'list_records', 'get_record', 'list_links', 'impact', 'check_project', 'recall', 'unfinished', 'implications'].includes(operation)) return 'context';
+  if (['upsert_project', 'search', 'list_records', 'get_record', 'list_links', 'impact', 'check_project', 'recall', 'unfinished', 'implications', 'dream_sample'].includes(operation)) return 'context';
   if (['upsert_record', 'upsert_link', 'sleep_apply'].includes(operation)) return 'persist';
   return 'document';
 }
@@ -407,23 +407,32 @@ async function postToolUse(input) {
       ? responseRecord(input.tool_response) : null;
     const kind = record?.kind ?? input.tool_input?.kind;
     const status = record?.status ?? input.tool_input?.status ?? 'open';
+    const skippedNonDreamDedup = operation === 'upsert_record' && success
+      && payload(input.tool_response)?.action === 'deduplicated'
+      && input.tool_input?.kind === 'dream' && input.tool_input?.id == null
+      && record && record.kind !== 'dream';
     const intentWrite = operation === 'upsert_record' && !isMetadataUpdate(input.tool_input)
+      && !skippedNonDreamDedup
       && ['spec', 'arch'].includes(kind) && ['open', 'active'].includes(status);
     const failure = operation === 'upsert_record' && !success ? payload(input.tool_response) : null;
-    const duplicate = [failure?.error?.code, failure?.code, failure?.action].includes('duplicate_candidate');
+    const duplicate = isDuplicateCandidate(failure);
     recordToolEvidence(options(input, true), {
       phase: intentWrite ? 'intent' : phaseForOperation(operation),
       operation,
       toolName: input.tool_name,
       toolUseId: input.tool_use_id,
       success,
+      skippedDreamDuplicate: (duplicate && input.tool_input?.kind === 'dream') || Boolean(skippedNonDreamDedup),
       source: 'PostToolUse',
       inputDigest: valueDigest(input.tool_input),
       resultDigest: valueDigest(input.tool_response),
       input: input.tool_input, result: input.tool_response,
     });
-    if (success && record) recordIntent(options(input, true), record);
+    if (success && record && !skippedNonDreamDedup) recordIntent(options(input, true), record);
     if (duplicate) {
+      if (input.tool_input?.kind === 'dream') {
+        return hookContext('PostToolUse', 'duplicate_candidate saved no dream record. Skip this dream and note the matching candidate; do not pass allow_duplicate: true or overwrite the existing dream.');
+      }
       return hookContext('PostToolUse', 'duplicate_candidate saved no record or links. Inspect candidates with get_record. Stay within approval and ask again if Check would change a different record. Update the same item by ID preserving existing details. Only for a genuinely different item retry with allow_duplicate: true if supported.');
     }
     if (operation === 'delete_link') {

@@ -95,7 +95,7 @@ and continue with the rest of SLEEP.
 
 1. Identify the project using the Project identity contract below. Call `reqall:upsert_project` with that exact name and retain `project_id`.
 
-2. **Context gate** — `reqall:search` for recent maintenance / consolidation risk, then `reqall:list_records` with `status: "open"`.
+2. **Context gate** — `reqall:recall` (fallback `reqall:search`) for recent maintenance risk, then `reqall:unfinished` or `reqall:list_records` with `status: "open"`.
 
 3. **Candidates** — `reqall:sleep_candidates` with `project_id`; inspect `work_review` and `dream_review` when returned. If rate-limited, report next eligible time and stop.
 
@@ -114,7 +114,7 @@ and continue with the rest of SLEEP.
 
 7. **Persist outcome** — Search the target project for the resolved todo
    `TASK: SLEEP maintenance`. Read and update the matching record by ID with
-   `reqall:upsert_record`, keeping useful prior findings and summarizing the
+   `reqall:remember` (fallback `reqall:upsert_record`), keeping useful prior findings and summarizing the
    latest counts and errors. Create it only if absent. Verify with
    `get_record`, outgoing `list_links` and project `list_records` in that order.
    SLEEP operations alone do not satisfy session persistence.
@@ -133,7 +133,7 @@ and continue with the rest of SLEEP.
 ## Record and link verification contract
 
 Use only fields and kinds exposed by this host. For inline links on
-`upsert_record`, set `target_id`, `target_table` (`records` or `projects`),
+`remember` (fallback `upsert_record`), set `target_id`, `target_table` (`records` or `projects`),
 `relationship`, and explicit `direction`. Outgoing means this record → target;
 incoming means target → this record. Cap each inline batch at 20 links.
 Check record success and every link result: `created` / `existing` succeed;
@@ -147,7 +147,7 @@ For separate `upsert_link`, supply `source_table`, `source_id`, `target_table`,
 `target_id`, and `relationship`; reverse endpoints for incoming links.
 After uncertain results, read first and retry only missing links. Never
 recreate a saved record after link failure. Repair links, read back, then
-perform a successful same-ID recovery `upsert_record` preserving verified
+perform a successful same-ID recovery write preserving verified
 fields; read record and links again. Failures remain pending until recovery.
 Finish the persistence batch with project-scoped `list_records` after these
 readbacks. A transport success or summary list alone is insufficient.

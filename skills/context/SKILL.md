@@ -18,7 +18,7 @@ Load project context from Reqall before starting non-trivial work.
    `project_id`.
 3. When the server offers `reqall:recall`, call it with a natural-language
    query based on the user's task and `project_name`. One call returns the
-   relevant records with their bodies and the records each is linked to. It
+   relevant records with bounded bodies and the records each is linked to. It
    leaves out archived and inactive records and returns nothing when nothing
    is relevant: say so and proceed, do not retry with `search`. If the result
    has `project.found: false`, the name matched no readable project; check
@@ -41,8 +41,8 @@ Load project context from Reqall before starting non-trivial work.
    with `get_record`, summarize it and follow its steps within the task scope.
    Repeat after compaction or resume if needed. Correct missing or incorrect
    steps by ID before finishing. Skip lookup on older servers.
-5. If touching a specific file or component, run an additional targeted
-   search for that file path or component name before editing.
+5. If touching a specific file or component, call `reqall:search` with the
+   literal file path or exact identifier even when recall is available before editing.
 6. Apply the same search options and body checks to pre-edit lookups.
    Confirm each hit belongs to the intended project before reuse.
 7. If changing existing tracked behavior, call `reqall:implications` for the
@@ -85,7 +85,7 @@ If Reqall MCP is unavailable:
 ## Record and link verification contract
 
 Use only fields and kinds exposed by this host. For inline links on
-`upsert_record`, set `target_id`, `target_table` (`records` or `projects`),
+`remember` (fallback `upsert_record`), set `target_id`, `target_table` (`records` or `projects`),
 `relationship`, and explicit `direction`. Outgoing means this record → target;
 incoming means target → this record. Cap each inline batch at 20 links.
 Check record success and every link result: `created` / `existing` succeed;
@@ -99,7 +99,7 @@ For separate `upsert_link`, supply `source_table`, `source_id`, `target_table`,
 `target_id`, and `relationship`; reverse endpoints for incoming links.
 After uncertain results, read first and retry only missing links. Never
 recreate a saved record after link failure. Repair links, read back, then
-perform a successful same-ID recovery `upsert_record` preserving verified
+perform a successful same-ID recovery write preserving verified
 fields; read record and links again. Failures remain pending until recovery.
 Finish the persistence batch with project-scoped `list_records` after these
 readbacks. A transport success or summary list alone is insufficient.

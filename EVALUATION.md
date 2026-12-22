@@ -1,3 +1,11 @@
+# Feature list v5 review — 2026-12-22
+
+Version 2026.12.4 follows `../plugins/doc/FEATURES.md` and the sibling server's
+`mcp/intent.ts` and `lib/record-writes.ts`. The connected schema exposed only
+primitive tools. The suite uses local fixtures for intent tools, including
+inverse links, partial results, status readbacks and read-only audits.
+Live validation of all five together remains open.
+
 # Feature list v3 review — 2026-12-16
 
 Compared the December feature list in `../plugins` with changes since the

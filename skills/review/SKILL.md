@@ -14,16 +14,18 @@ user input.
 ## Workflow
 
 1. Identify the project and call `reqall:upsert_project`.
-   Run `reqall:search` for the requested review scope before changing records.
-2. Fetch records with `reqall:list_records` using `project_id` and
+   Prefer `reqall:recall` (fallback `reqall:search`) for the requested review scope before changing records.
+2. Prefer `reqall:unfinished` for priorities. For exact filters, full enumeration
+   or older servers, fetch records with `reqall:list_records` using `project_id` and
    `status: "open"`. Apply a `kind` filter if the user requested one.
 3. Present records by kind, title, and status. Call `reqall:get_record` when
    full body details are needed.
 4. Identify stale, duplicate, superseded, or still-actionable records.
 5. Ask whether each record should be resolved, archived, updated, or linked.
-6. Apply updates with `reqall:upsert_record`. For metadata corrections send
+6. Apply content or kind updates with `reqall:remember` (fallback `reqall:upsert_record`). For metadata corrections send
    just the ID and corrected status or kind plus supported attribution.
-7. Create relationships with `reqall:upsert_link` when useful.
+7. Prefer `reconcile` for approved links and status updates. Otherwise use
+   separate record writes and `reqall:upsert_link`. Verify each change.
 8. Use destructive deletion only when the user explicitly asks.
 9. Summarize records updated, resolved, archived, linked, and still open.
 
@@ -37,7 +39,7 @@ reqall-codex-plugin review --scope open
 ## Record and link verification contract
 
 Use only fields and kinds exposed by this host. For inline links on
-`upsert_record`, set `target_id`, `target_table` (`records` or `projects`),
+`remember` (fallback `upsert_record`), set `target_id`, `target_table` (`records` or `projects`),
 `relationship`, and explicit `direction`. Outgoing means this record → target;
 incoming means target → this record. Cap each inline batch at 20 links.
 Check record success and every link result: `created` / `existing` succeed;
@@ -51,7 +53,7 @@ For separate `upsert_link`, supply `source_table`, `source_id`, `target_table`,
 `target_id`, and `relationship`; reverse endpoints for incoming links.
 After uncertain results, read first and retry only missing links. Never
 recreate a saved record after link failure. Repair links, read back, then
-perform a successful same-ID recovery `upsert_record` preserving verified
+perform a successful same-ID recovery write preserving verified
 fields; read record and links again. Failures remain pending until recovery.
 Finish the persistence batch with project-scoped `list_records` after these
 readbacks. A transport success or summary list alone is insufficient.

@@ -14,6 +14,7 @@ with host-specific prefixes, but they correspond to these operations:
 
 - `reqall:search`
 - `reqall:upsert_project`
+- `reqall:remember`, `reqall:reconcile` (when available)
 - `reqall:upsert_record`
 - `reqall:get_record`
 - `reqall:list_records`
@@ -75,14 +76,14 @@ When the plugin hooks are trusted, they enforce this flow automatically:
 1. `UserPromptSubmit` starts session/turn/task-isolated state and injects the
    context contract.
 2. `PreToolUse` sees every local and MCP tool, treats unknown tools as
-   mutating, and denies mutations until successful `upsert_project`, `search`,
-   and `list_records` calls are observed.
+   mutating, and denies mutations until successful `upsert_project`, `recall` or `search`,
+   and `unfinished` or open `list_records` calls are observed.
 3. `PostToolUse` sees the same tool stream and captures concrete Reqall
    tool-call IDs plus mutation/test evidence without storing raw commands or
    results.
 4. `SubagentStart` and `SubagentStop` share status and capture notes; the root
    agent remains responsible for final persistence.
-5. `Stop` requires a successful current-revision outcome `upsert_record` followed by exact
+5. `Stop` requires a successful current-revision outcome via `remember` or `upsert_record` followed by exact
    `get_record`, outgoing `list_links`, and project `list_records` verification. Links and SLEEP operations are supplemental. It continues an
    incomplete turn at most once.
 
@@ -151,8 +152,8 @@ Project selection changes apply to future work only; no record migration is perf
    status filter. Skip inactive and archived procedures. Read and follow
    applicable procedures within the user's scope. Restore them after resume
    or compaction as needed.
-5. If touching a specific file or component, perform an additional targeted
-   search for that path/component before editing.
+5. If touching a specific file or component, perform an additional `search`
+   for the literal path or exact identifier before editing.
 6. Apply the same search options and body checks to pre-edit lookups.
 7. If changing existing tracked behavior, call `reqall:implications` when
    the server offers it. Otherwise call `reqall:list_links` and
@@ -183,10 +184,12 @@ Run this before the final user-facing answer.
 
 1. Enumerate distinct work items completed in the turn. Include procedures
    established, corrected or retired, even if no code changed.
-2. For each meaningful item, call `reqall:upsert_record` with appropriate
+2. For each meaningful item, prefer `reqall:remember` (fallback `reqall:upsert_record`) with appropriate
    `kind`, `status`, `title`, and `body`.
-3. Link related records with `reqall:upsert_link` when relationships are
-   clear.
+3. Include clear links inline where supported. Prefer `reconcile` for remaining
+   links and authorized status updates plus the rule audit. Inspect each
+   applied result and returned rules. Otherwise use separate `upsert_link`
+   and record writes and check with `check_project` when available.
 4. If verification was run, persist test/build evidence as `kind: "test"`.
 5. Persist unresolved follow-ups as open records.
 6. Run `reqall:list_records` to sanity-check persisted/open items.
@@ -237,12 +240,13 @@ pseudocode. Search first, correct steps by ID, and set obsolete procedures
 inactive. Fall back to info if supported, otherwise keep the steps in an
 appropriate outcome. Standing rules belong in project instructions.
 
-For `upsert_record`, use `project_id` or, when supported by the schema,
+For `remember` or `upsert_record`, use `project_id` or, when supported by the schema,
 `project_name`. If passing both, use the same project. On updates,
 `project_name` validates the existing project. Moving a record requires
 an explicit destination `project_id`.
 
-Search before creating any record. Use the supplied `codex:<session>` label
+Look up matches before creating any record. Prefer project-scoped `recall`
+when supported and fall back to `search`. Use the supplied `codex:<session>` label
 on every write whose schema accepts `session_id`. Inspect `duplicate_candidate`
 with get_record. No record or links were saved. Merge the same item by ID,
 preserving its details. Only retry a distinct item with `allow_duplicate: true`
@@ -255,13 +259,14 @@ See [write rules](skills/persist/references/writes.md).
 ## Check on request
 
 Use [Check](skills/check/SKILL.md) only when requested. Use
-`project_id` or, when its schema supports it, `project_name` for `check_project`.
-If `check_project` is unavailable, say so and stop.
+`project_id` or, when its schema supports it, `project_name` for a read-only audit.
+Prefer `reconcile` without links or status updates, falling back to
+`check_project`. If neither is available, say so and stop.
 Investigate evidence and blockers, show the
 proposed changes and audience, and ask before writing. Only apply approved
 changes. Confirm the checkout matches the target before using local evidence.
 Ask again if recovery would change an unapproved record.
-Never invent a link or write a filler record. Rerun the same check
+Never invent a link or write a filler record. Use the post-write `reconcile` rules or rerun the same check
 and report counts before and after. Use review for open-record triage.
 
 ## Dream on request
@@ -289,7 +294,7 @@ never pull cross-project material into shared or public projects. Speculative
 ## Verified persistence additions (2026.9.10)
 
 Consulted spec/arch reads are hints, not commitments. Select agreed existing
-intent with a same-ID upsert including its verified title, body, kind and
+intent with a same-ID record write including its verified title, body, kind and
 status. A kind or status correction alone selects no new intent and cannot
 cover an unrelated edit. Written commitments
 require outcome → intent `implements` or open gap todo → intent `blocks` edges.
@@ -303,7 +308,7 @@ during recovery; mechanical verification alone does not establish useful coverag
 Check every inline link result (`created` / `existing`); errors, missing entries,
 or count mismatches are partial saves. Use explicit direction/endpoint tables
 and at most 20 inline links, only when the host exposes them. Never recreate a
-saved record after a link failure: repair, read back, recover via same-ID upsert,
+saved record after a link failure: repair, read back, recover via same-ID record write,
 and verify again. Pending work survives turns in project-isolated session state.
 
 Automatic subscriptions use an explicitly configured REQALL_API_KEY and release

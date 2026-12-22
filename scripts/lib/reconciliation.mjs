@@ -91,7 +91,7 @@ function reconcileSkippedDreamFailure(state, v, input) {
   });
   if (reconciledIds.size && Array.isArray(state.evidence)) {
     for (const item of state.evidence) {
-      if (reconciledIds.has(item.toolUseId) && item.operation === 'upsert_record' && !item.success) {
+      if (reconciledIds.has(item.toolUseId) && isRecordWrite(item.operation) && !item.success) {
         item.skippedDreamDuplicate = true;
       }
     }
@@ -105,6 +105,74 @@ function reconcileSkippedDreamFailure(state, v, input) {
 export function isDuplicateCandidate(data) {
   const error = data?.error ?? data;
   return [error?.code, error?.action, data?.code, data?.action].includes('duplicate_candidate');
+}
+
+export function isRecordWrite(operation) {
+  return operation === 'remember' || operation === 'upsert_record';
+}
+
+const inverse = new Map([
+  ['implemented_by', 'implements'], ['tested_by', 'tests'],
+  ['blocked_by', 'blocks'], ['part_of', 'parent'],
+]);
+
+// Both intent tools accept semantic labels. list_links always returns stored edges.
+function canonicalEdge(input) {
+  const { source_id, source_table = 'records', target_id, target_table = 'records' } = input;
+  const relationship = inverse.get(input.relationship)
+    ?? (input.relationship === 'contains' ? 'parent' : input.relationship);
+  return inverse.has(input.relationship) || input.direction === 'incoming'
+    ? { source_id: target_id, source_table: target_table, target_id: source_id, target_table: source_table, relationship }
+    : { source_id, source_table, target_id, target_table, relationship };
+}
+
+function observeLink(state, edge, success) {
+  const v = state.verification;
+  const source = edge.source_table === 'records' && v.outcomes[edge.source_id];
+  const target = edge.target_table === 'records' && v.outcomes[edge.target_id];
+  if (!success || (source?.revision !== v.revision && target?.revision !== v.revision)) {
+    requestLinkCheck(state, edge);
+  }
+  if (!success) return;
+  // Retain both endpoints across revisions, but verify a separate edge once
+  // at its current source (see verificationFailure).
+  for (const [id, out] of [[edge.source_id, source], [edge.target_id, target]]) {
+    if (!out) continue;
+    v.required[id] ||= [];
+    if (!v.required[id].some(e => hash(e) === hash(edge))) v.required[id].push(edge);
+  }
+  if (source) source.links = null;
+  if (target) target.incoming = null;
+}
+
+function observeReconcile(state, input, data, success) {
+  const v = state.verification;
+  const links = Array.isArray(input.links) ? input.links : [];
+  const updates = Array.isArray(input.status_updates) ? input.status_updates : [];
+  if (!links.length && !updates.length) return;
+  // A batch can partially succeed. Keep proof obligations even for missing results.
+  for (const [index, link] of links.entries()) {
+    const edge = canonicalEdge(link);
+    const result = data?.links_applied?.[index];
+    const applied = success && data?.links_applied?.length === links.length
+      && ['created', 'existing'].includes(result?.action) && !result.error
+      && Object.keys(edge).every(key => result[key] === edge[key]);
+    observeLink(state, edge, applied);
+  }
+  for (const [index, { id, status }] of updates.entries()) {
+    if (!validId(id) || !['open', 'resolved', 'inactive', 'active', 'archived'].includes(status)) continue;
+    const result = data?.status_updates_applied?.[index];
+    const applied = success && data?.status_updates_applied?.length === updates.length
+      && result?.id === id && result.status === status && !result.error
+      && ['updated', 'unchanged'].includes(result.action);
+    state.statusChecks = (state.statusChecks || []).filter(item => item.id !== id);
+    state.statusChecks.push({ id, status });
+    const out = v.outcomes[id];
+    if (out) {
+      out.readAt = 0;
+      if (applied) out.status = status;
+    }
+  }
 }
 
 export function observeVerification(state, entry, input = {}, result) {
@@ -121,24 +189,10 @@ export function observeVerification(state, entry, input = {}, result) {
   if (op === 'upsert_project' && entry.success && data?.project?.name === state.project
       && input.name === state.project && validId(data.project.id)) v.projectId = data.project.id;
   if (op === 'list_records' && entry.success && input.project_id === v.projectId) v.verifiedList = seq;
-  if (op === 'upsert_link') {
-    const edge = { source_id: input.source_id, source_table: input.source_table,
-      target_id: input.target_id, target_table: input.target_table, relationship: input.relationship };
-    const source = input.source_table === 'records' && v.outcomes[input.source_id];
-    const target = input.target_table === 'records' && v.outcomes[input.target_id];
-    if (!entry.success || (source?.revision !== v.revision && target?.revision !== v.revision)) {
-      requestLinkCheck(state, edge);
-    }
-    if (!entry.success) return;
-    // Retain both endpoints across revisions, but verify a separate edge once
-    // at its current source (see verificationFailure).
-    for (const [id, out] of [[input.source_id, source], [input.target_id, target]]) {
-      if (!out) continue;
-      v.required[id] ||= [];
-      if (!v.required[id].some(e => hash(e) === hash(edge))) v.required[id].push(edge);
-    }
-    if (source) source.links = null;
-    if (target) target.incoming = null;
+  if (op === 'upsert_link') observeLink(state, canonicalEdge(input), entry.success);
+  if (op === 'reconcile') {
+    observeReconcile(state, input, data, entry.success);
+    return;
   }
   if (op === 'list_links' && entry.success && state.linkChecks?.length && Array.isArray(data?.links)) {
     state.linkChecks = state.linkChecks.filter(edge => {
@@ -167,13 +221,21 @@ export function observeVerification(state, entry, input = {}, result) {
     out[field] = data.has_more || !Number.isInteger(data.total) || data.total !== pages.length ? null : pages;
     out[`${field}At`] = seq;
   }
-  if (!['get_record', 'upsert_record'].includes(op)) return;
+  if (op !== 'get_record' && !isRecordWrite(op)) return;
   const rec = data?.record;
   const same = validId(rec?.id) && rec.project_id === v.projectId && typeof rec.kind === 'string' && typeof rec.status === 'string'
     && typeof rec.title === 'string' && typeof rec.body === 'string';
   if (op === 'get_record') {
     const out = v.outcomes[input.id];
-    if (out) out.readAt = entry.success && same && rec.id === input.id && recordFingerprint(rec) === out.fingerprint ? seq : 0;
+    if (entry.success && validId(rec?.id) && rec.id === input.id && state.statusChecks) {
+      state.statusChecks = state.statusChecks.filter(item => item.id !== rec.id || item.status !== rec.status);
+    }
+    if (out) {
+      // Status can change independently via reconcile. Keep all other fields pinned.
+      const original = { ...rec, status: out.originalStatus ?? out.status };
+      out.readAt = entry.success && same && rec.id === input.id && rec.status === out.status
+        && recordFingerprint(original) === out.fingerprint ? seq : 0;
+    }
     return;
   }
   const revision = v.starts[entry.toolUseId];
@@ -213,11 +275,9 @@ export function observeVerification(state, entry, input = {}, result) {
     v.required[rec.id] ||= [];
     v.explicitIncoming ||= {};
     for (const e of expected) {
-      const edge = e.direction === 'incoming'
-        ? { source_id: e.target_id, source_table: e.target_table, target_id: rec.id, target_table: 'records', relationship: e.relationship }
-        : { source_id: rec.id, source_table: 'records', target_id: e.target_id, target_table: e.target_table, relationship: e.relationship };
+      const edge = canonicalEdge({ ...e, source_id: rec.id, source_table: 'records' });
       if (!v.required[rec.id].some(old => hash(old) === hash(edge))) v.required[rec.id].push(edge);
-      if (e.direction === 'incoming') {
+      if (e.direction === 'incoming' || inverse.has(e.relationship)) {
         v.explicitIncoming[rec.id] ||= [];
         if (!v.explicitIncoming[rec.id].includes(hash(edge))) v.explicitIncoming[rec.id].push(hash(edge));
       }
@@ -263,17 +323,17 @@ export function observeVerification(state, entry, input = {}, result) {
     const maintenance = rec.kind === 'dream'
       || (metadata && !(prior && !prior.maintenance && prior.revision === revision && prior.kind === rec.kind));
     v.outcomes[rec.id] = { revision: revision ?? -1, writtenAt: seq, fingerprint: recordFingerprint(rec),
-      maintenance, kind: rec.kind, status: rec.status, readAt: 0, links: null, linksAt: 0, incoming: null, incomingAt: 0 };
+      maintenance, kind: rec.kind, originalStatus: rec.status, status: rec.status, readAt: 0, links: null, linksAt: 0, incoming: null, incomingAt: 0 };
   }
 }
 export function verificationFailure(v) {
   if (!v?.projectId) return 'exact project binding is missing';
-  if (v.failedWrites?.length) return `${v.failedWrites.length} unconfirmed upsert_record attempt(s) require matching recovery`;
+  if (v.failedWrites?.length) return `${v.failedWrites.length} unconfirmed remember or upsert_record attempt(s) require matching recovery`;
   const corrections = Object.keys(v.corrections || {});
   if (corrections.length) return `returned kind or status differs from request, verify and correct by same ID: ${corrections.join(', ')}`;
   if (v.pending.length) return `partial saves require same-ID recovery: ${v.pending.join(', ')}`;
   const current = Object.entries(v.outcomes).filter(([, o]) => o.revision === v.revision);
-  if (!current.length) return 'upsert_record outcomes must cover the current work revision (PreToolUse snapshot required)';
+  if (!current.length) return 'remember or upsert_record outcomes must cover the current work revision (PreToolUse snapshot required)';
   if (v.hasSubstantiveWork && current.every(([, out]) => out.maintenance)) {
     return 'metadata corrections or speculative dreams alone cannot cover substantive work. Save the actual outcome';
   }

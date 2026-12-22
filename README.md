@@ -11,7 +11,21 @@ Reqall gives Codex a repeatable memory workflow:
 
 ## December update
 
-Version 2026.12.3 targets the [Reqall feature list v4](https://github.com/ReqallSystem/plugins/blob/main/doc/FEATURES.md).
+Version 2026.12.4 targets the [Reqall feature list v5](https://github.com/ReqallSystem/plugins/blob/main/doc/FEATURES.md).
+Codex chooses each operation independently from the connected MCP schema.
+
+| Task | Preferred tool | Older server |
+| --- | --- | --- |
+| Task context | `recall` | `search` and missing body reads |
+| Priorities and coverage gaps | `unfinished` | Open `list_records` |
+| Dependencies and governing records | `implications` | `list_links` and `impact` |
+| Save a record and links | `remember` | `upsert_record` with inline links or separate `upsert_link` |
+| Apply links and status changes, then check rules | `reconcile` | Separate writes and `check_project` when available |
+
+Use `search` for literal file paths and identifiers even with `recall`.
+An empty recall completes the task lookup. Exact verification still uses
+`get_record`, `list_links` and `list_records`.
+
 See [EVALUATION.md](EVALUATION.md) for validation boundaries.
 
 - Invoke [**Reqall Dream**](skills/dream/SKILL.md) to sample a diverse
@@ -30,7 +44,7 @@ See [EVALUATION.md](EVALUATION.md) for validation boundaries.
   server's counts before and after. Check uses local evidence only for a
   matching checkout. Changing the approved target requires renewed approval.
   A link alone cannot prove a test passed.
-  Without `check_project`, the skill reports that limitation and stops.
+  Without either `reconcile` or `check_project`, the skill reports that limitation and stops.
 - Context asks Codex to fetch **project procedures** across all
   statuses, skip inactive and archived entries and follow applicable steps.
   Document and Persist maintain one numbered `PROC:` record per action.
@@ -42,7 +56,7 @@ See [EVALUATION.md](EVALUATION.md) for validation boundaries.
 
 ## Capability Status
 
-| Feature list v4 | Coverage with trusted hooks |
+| Feature list v5 | Coverage with trusted hooks |
 | --- | --- |
 | F1–F2 Install and sign in | Plugin config supplies the connector and hosted MCP declaration. Codex handles sign-in. For self-hosting, configure the MCP endpoint and hook URL separately. |
 | F3 Status | Partial. Guardrail status reports local project and work state. Verify access through Codex or a Reqall read. |
@@ -163,9 +177,9 @@ For self-hosted Reqall, substitute the deployment's HTTPS MCP endpoint.
 For a non-trivial turn, successful tool calls must provide these concrete
 milestones:
 
-1. Context: `upsert_project`, `search`, and `list_records`.
-2. Persistence: an outcome `upsert_record` after the latest observed work.
-   Open spec/arch intent writes do not replace an outcome. `upsert_link`
+1. Context: `upsert_project`, `recall` or `search`, and `unfinished` or open `list_records`.
+2. Persistence: an outcome via `remember` or `upsert_record` after the latest observed work.
+   Open spec/arch intent writes do not replace an outcome. `reconcile`, `upsert_link`
    and `sleep_apply` are supplemental and cannot replace the work-item record.
 3. Verification: exact `get_record` and complete outgoing `list_links` for
    every current-revision outcome, followed by project-scoped `list_records`.

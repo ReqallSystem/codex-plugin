@@ -73,7 +73,7 @@ function contextCommand(args) {
   printList('', [
     `Resolve project as \`${project}\`.`,
     'Call `reqall:upsert_project` and store `project_id`.',
-    `Call \`reqall:recall\` when the server offers it, otherwise \`reqall:search\`, using task/query \`${task || 'current task'}\`${file ? ` and file \`${file}\`` : ''}.`,
+    `Call \`reqall:recall\` when the server offers it, otherwise \`reqall:search\`, using task/query \`${task || 'current task'}\`${file ? `. Separately search for the literal path \`${file}\`` : ''}.`,
     'Call `reqall:unfinished` when the server offers it, otherwise `reqall:list_records` with `status: "open"`.',
     'If supported, list all pages of kind proc without a status filter. Skip inactive/archived and read applicable procedures.',
     searchGuidance, impactGuidance,
@@ -117,7 +117,7 @@ function documentCommand(args) {
     'Draft concise Reqall record payloads for completed implementation, tests, and follow-ups.',
     'Capture unresolved failures as open issue/todo records.',
     searchGuidance, writeGuidance,
-    'Search before writing. Update a matching procedure by ID and retire obsolete procedures as inactive.',
+    'Look up matches before writing. Update a matching procedure by ID and retire obsolete procedures as inactive.',
     'Link related records when the changed files share a component or decision.',
     'Do not copy raw commands, credentials, or complete tool results into guardrail state.',
   ]);
@@ -134,7 +134,7 @@ function persistCommand(args) {
     'Enumerate all completed work items from this turn.',
     'Upsert resolved issue/todo/arch records for completed work.',
     searchGuidance, writeGuidance,
-    'Search and reuse matching IDs. Inspect duplicate_candidate before retrying. Pass the codex session_id label when supported.',
+    'Reuse matching IDs. Inspect duplicate_candidate before retrying. Pass the codex session_id label when supported.',
     'Save or correct recurring steps as active proc, falling back to info when available. Retire obsolete steps as inactive.',
     'Use work/info kinds and inline links only if the current tool schema supports them.',
     'Reconcile intent: implements for outcomes, tests for verification, blocks for remaining gaps.',
@@ -154,7 +154,8 @@ function reviewCommand(args) {
   printList('', [
     `Project: \`${project}\``,
     `Scope: \`${scope}\``,
-    'List open or recent records in Reqall.',
+    'Prefer unfinished for priorities. Use list_records for exact filters or older servers.',
+    writeGuidance,
     'Open the most relevant records for detailed review.',
     'Resolve/archive stale records and link related active work.',
     'Capture any new follow-up records discovered during review.',
@@ -164,11 +165,11 @@ function reviewCommand(args) {
 function checkCommand(args) {
   printList('Reqall Check workflow checklist:', [
     `Project: ${commandProject(args)}`,
-    'If check_project is unavailable, report that and stop. Do not reconstruct the check locally.',
-    `Run check_project with project_id or, when its schema supports it, project_name${args.rule ? ` and rule ${args.rule}` : ''}. Report per-rule counts.`,
+    'If neither reconcile nor check_project is available, report that and stop. Do not reconstruct the check locally.',
+    `Run read-only reconcile (omit links and status_updates) or fall back to check_project with project_id or, when its schema supports it, project_name${args.rule ? ` and rule ${args.rule}` : ''}. Report per-rule counts.`,
     'Group findings by record and inspect open blockers. Confirm the checkout matches the target before using repository evidence.',
     'Show evidence, destination and audience. Ask before writing. Seek revised approval if duplicate recovery changes the target.',
-    'Verify changes, rerun check_project and compare before and after counts. Report unresolved findings.',
+    'Apply approved links and status_updates with reconcile. Verify links_applied, status_updates_applied and compare returned rules to initial counts. Otherwise use separate writes and rerun check_project. Report unresolved findings.',
   ]);
 }
 

@@ -8,7 +8,7 @@ description: Record agreed new behavior or architecture in Reqall before impleme
 Before writing, follow the [Reqall write rules](../persist/references/writes.md)
 for search options, project selection, session_id, redaction and duplicate recovery.
 
-For `upsert_record`, use `project_id` or, when supported by the schema,
+For `remember` (fallback `upsert_record`), use `project_id` or, when supported by the schema,
 `project_name`. If passing both, use the same project. On updates,
 `project_name` validates the existing project. Moving a record requires
 an explicit destination `project_id`.
@@ -19,22 +19,23 @@ scope, routine fixes, and chores. An agent's own plan is not user approval;
 do not ask for approval again when the user already authorized the work.
 
 1. Use the project and `project_id` from context. If missing, complete
-   `upsert_project`, `search`, and `list_records` with `status: "open"` first.
-2. Search for the intended behavior or decision.
+   `upsert_project`, `recall` or `search`, and `unfinished` or open `list_records` first.
+2. Prefer `recall` for the intended behavior or decision with `project_name`
+   and `project_only: true` when supported. Fall back to `search`.
    When supported by the search schema, pass `include_body: true` and
    `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
    for lifecycle filters. Omit unsupported fields. Reuse complete hits.
    For relevant hits, call `get_record` only if the body is missing,
    `body_truncated: true` or the flag is absent.
    Reuse the best matching spec or architecture record. Select an agreed
-   existing commitment with a same-ID `upsert_record`
+   existing commitment with a same-ID `remember` (fallback `upsert_record`)
    including the verified title, body, kind and status.
    Reads and kind/status-only corrections do not select intent.
 3. If none fits, create one `spec` or `arch` with `status: "open"`. Describe
    the desired behavior, rationale, agreed scope, and acceptance criteria.
    Keep sub-scopes in its body rather than creating a record per step.
-4. Link related records. Use inline `links` only if the exposed
-   `upsert_record` schema supports it; otherwise use `upsert_link`. When changing
+4. Link related records. Prefer inline `links` on the record write. Verify each result.
+   Use `reconcile` or `upsert_link` for remaining links. When changing
    tracked behavior, call `implications` when the server offers it; otherwise
    inspect `list_links` and `impact`.
    Use `direction: "semantic"` on `impact` when supported by its schema
@@ -44,7 +45,7 @@ do not ask for approval again when the user already authorized the work.
 5. Keep the record ID for final persistence. Report it briefly and proceed.
 
 Trusted hooks retain only spec/arch IDs and kinds from successful structured
-`get_record`/`upsert_record` results. They restore these hints on compaction
+`get_record`/`remember`/`upsert_record` results. They restore these hints on compaction
 or resume. Text-only results cannot satisfy exact acknowledgement; obtain structured readback. No Claude-specific `ExitPlanMode` event is required in Codex.
 
 Final persistence links completed outcomes to intent with `implements`,
@@ -56,7 +57,7 @@ alone do not fulfill the final outcome-persistence requirement.
 ## Record and link verification contract
 
 Use only fields and kinds exposed by this host. For inline links on
-`upsert_record`, set `target_id`, `target_table` (`records` or `projects`),
+`remember` (fallback `upsert_record`), set `target_id`, `target_table` (`records` or `projects`),
 `relationship`, and explicit `direction`. Outgoing means this record → target;
 incoming means target → this record. Cap each inline batch at 20 links.
 Check record success and every link result: `created` / `existing` succeed;
@@ -70,7 +71,7 @@ For separate `upsert_link`, supply `source_table`, `source_id`, `target_table`,
 `target_id`, and `relationship`; reverse endpoints for incoming links.
 After uncertain results, read first and retry only missing links. Never
 recreate a saved record after link failure. Repair links, read back, then
-perform a successful same-ID recovery `upsert_record` preserving verified
+perform a successful same-ID recovery write preserving verified
 fields; read record and links again. Failures remain pending until recovery.
 Finish the persistence batch with project-scoped `list_records` after these
 readbacks. A transport success or summary list alone is insufficient.

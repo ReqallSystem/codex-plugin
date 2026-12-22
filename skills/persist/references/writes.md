@@ -1,6 +1,7 @@
 # Writing Reqall records
 
-- Search the destination project and kind before creating a record. Check
+- Look up the destination project and kind before creating a record. Prefer
+  `recall` with `project_only: true` when supported, otherwise `search`. Check
   recent outcome IDs supplied by the hook.
   When supported by the search schema, pass `include_body: true` and
   `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
@@ -11,7 +12,7 @@
   Preserve useful content and update the same item by ID. Skip unchanged,
   already verified work. Always perform
   exact post-write readback even when search returned a complete body.
-- For `upsert_record`, use `project_id` or, when supported by the schema,
+- For `remember` or `upsert_record`, use `project_id` or, when supported by the schema,
   `project_name`. If passing both, use the same project. On updates,
   `project_name` validates the existing project. Moving a record requires
   an explicit destination `project_id`.
@@ -41,3 +42,25 @@
 - A partial link failure after a successful save is different. Keep the ID,
   repair only missing edges, then perform same-ID recovery and readback
   following [persistence verification](../SKILL.md#save-and-verify).
+
+## Choose the write tool
+
+1. Prefer `remember` for creates and updates, falling back to `upsert_record`.
+   Send up to 20 inline links where supported. Check every returned link for
+   the intended endpoint, relationship and `created` or `existing` action.
+2. Prefer `reconcile` to apply remaining authorized `links` and `status_updates`
+   and audit project rules in one pass. Send at most 20 of each. Use source
+   and target IDs and tables plus relationship for links, and ID and status
+   for updates. Omit both arrays for a read-only audit. Check counts and
+   match each `links_applied` and `status_updates_applied` item to the request.
+   Status actions must be `updated` or `unchanged`. Review the returned `rules`.
+   Missing or failed items require readback and repair of only the missing
+   changes. Report unresolved failures. Never replay a whole partial batch.
+3. Without `reconcile`, use `upsert_link` and record writes by ID, then
+   `check_project` when available. Verify changed statuses with `get_record`
+   and links with `list_links`. A rule report cannot replace exact readbacks.
+4. Use canonical labels by default. Where supported, `contains` means
+   `parent`. For `implemented_by`, `tested_by`, `blocked_by` and `part_of`,
+   reverse endpoints for stored `implements`, `tests`, `blocks` and `parent`
+   respectively. Never combine inverse labels with outgoing direction.
+   Verify incoming inline links on the saved record.

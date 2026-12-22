@@ -10,11 +10,13 @@ link. It cannot establish implementation quality or a passing test run.
 
 ## Read the report
 
-1. Inspect the connected tool schema. If `reqall:check_project` is unavailable,
+1. Inspect the connected tool schema. If neither `reqall:reconcile` nor
+   `reqall:check_project` is available,
    say so and stop. Never simulate the server check with record and link lists.
 2. Use the explicit operation target or the exact host-bound project. If neither
    exists, use the [context identity contract](../context/SKILL.md#project-identity-contract).
-3. Run `reqall:check_project` with `project_id` or, when its schema supports
+3. Prefer `reqall:reconcile` without `links` or `status_updates` for a read-only
+   audit. Fall back to `reqall:check_project`. Use `project_id` or, when its schema supports
    it, pass `project_name` directly. If both are supplied they must match.
    Resolve a required missing ID with `reqall:upsert_project`. Pass `rule`
    only if requested.
@@ -66,17 +68,21 @@ the normal coverage check. Use the server's findings for open specs.
   any wider disclosure of private evidence. Never add links solely to clear
   findings. Never delete records. Only use `delete_link` for a specifically
   approved blocker replacement.
-- Complete the normal context calls including `search` and open `list_records`
-  before mutation. Follow the [write rules](../persist/references/writes.md)
-  for attribution, redaction and `duplicate_candidate`. Use `upsert_record` with
-  inline links only when supported. Otherwise use `upsert_link`, also for two
-  existing records. Check each result. Repair failed links without recreating
-  a saved record. For metadata repairs send just the ID, corrected kind or
-  status and supported attribution. Follow [persistence verification](../persist/SKILL.md#save-and-verify)
-  for exact record, link and project readbacks. For link-only changes read
-  the source's outgoing `list_links` through all pages and verify endpoints
-  and relationship. Check that a removed link is absent before claiming success.
-- Run `check_project` again with the same scope. Report per-rule counts before
+- Complete [context](../context/SKILL.md) before mutation. Follow the
+  [write rules](../persist/references/writes.md). Create approved records
+  and correct kinds first with `remember` or `upsert_record`. Include approved
+  inline links when supported. Send only the ID and corrected fields for
+  metadata repairs, plus supported attribution.
+- Prefer one `reconcile` with the remaining approved `links`, `status_updates`
+  and the original project and rule scope. Inspect every result. Its `rules`
+  give the post-write counts. Without it, use separate `upsert_link` and
+  record writes, then repeat `check_project`. Repeat the read-only audit
+  after any later repairs or approved removals.
+- Verify changed statuses with `get_record` and canonical endpoints with
+  complete outgoing `list_links`. Verify removal by absence. Follow
+  [persistence verification](../persist/SKILL.md#save-and-verify) for saved
+  records and the final project listing.
+- Report per-rule counts before
   and after, all changed records and links, tracked gaps, declined proposals,
   failures and work left. A declined change stays untouched. Do not write a
   separate record just to log a Check run.

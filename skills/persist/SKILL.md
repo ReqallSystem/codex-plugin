@@ -8,7 +8,7 @@ description: Save and verify meaningful session outcomes in Reqall, reusing exis
 Before writing, follow the [Reqall write rules](references/writes.md)
 for search options, project selection, session_id, redaction and duplicate recovery.
 
-For `upsert_record`, use `project_id` or, when supported by the schema,
+For `remember` (fallback `upsert_record`), use `project_id` or, when supported by the schema,
 `project_name`. If passing both, use the same project. On updates,
 `project_name` validates the existing project. Moving a record requires
 an explicit destination `project_id`.
@@ -20,8 +20,10 @@ completion is evidence, not a reason to create a record for every action.
 ## Choose what to save
 
 - Reuse the host-bound project and completed context. If unbound, apply the
-  identity contract below and run upsert_project, search, and open list_records.
-- Search for matching outcomes before creating records.
+  identity contract below and run `upsert_project`, `recall` or `search`, and
+  `unfinished` or open `list_records`.
+- Reuse known outcomes by ID. Before creating a record, prefer `recall` with
+  `project_only: true` for matching outcomes, falling back to `search`.
   When supported by the search schema, pass `include_body: true` and
   `max_body_chars: 2000`. Add `status` (for example `status: "open"`) only
   for lifecycle filters. Omit unsupported fields. Reuse complete hits.
@@ -64,7 +66,10 @@ resolved. Link durable tests to lasting records because SLEEP can remove logs.
    ID with verified fields and any new evidence, then verify the result.
    Inspect guardrail status when pending work or commitments are unclear;
    diagnostic CLI claims never substitute for trusted tool results.
-2. Add links only for real relationships. Cover selected/written intent with
+2. Include real relationships inline with `remember` or `upsert_record`.
+   Prefer `reconcile` for remaining links and authorized status changes
+   and inspect its post-write rules. Follow the write rules for fallback,
+   per-item checks and recovery. Cover selected/written intent with
    outcome → intent implements, or open todo → intent blocks for a remaining gap.
    Merely reading a spec is not a commitment. Tests may link with tests.
 3. Read each saved outcome with get_record and complete outgoing list_links

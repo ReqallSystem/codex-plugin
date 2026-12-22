@@ -59,7 +59,7 @@ and reviewed later in SLEEP.
 
 - Check `project.can_write`:
   - If `project.can_write` is `false`, present the dreams directly in your
-    reply without calling `upsert_record` and note that the project is
+    reply without writing and note that the project is
     read-only (or writes are disabled).
   - If `project.can_write` is `true` and the sampled project matches the
     session's bound project:
@@ -68,7 +68,7 @@ and reviewed later in SLEEP.
        the guardrail allows writes.
     2. Follow the [write rules](../persist/references/writes.md) for
        `codex:<session>` attribution and automatic redaction. Auto-save each
-       dream via `reqall:upsert_record` with `project_id: project.id` (and
+       dream via `reqall:remember` (fallback `reqall:upsert_record`) with `project_id: project.id` (and
        `project_name` when supported), `kind: "dream"`, `status: "open"`,
        `title` (`DREAM: ...` or `WILD: ...`), a concise structured `body`
        (`Sparked by`, `Proposal`, `Why it matters`, and for `WILD:` `What would

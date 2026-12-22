@@ -22,14 +22,16 @@ never as raw text.
 Context requires successful calls to:
 
 - `upsert_project`
-- `search`
-- `list_records`
+- `recall` or `search`
+- `unfinished` or open `list_records`
 
 The optional `kind: "proc"` query is separate from the open-record lookup.
 It cannot unlock mutation by itself. `check_project` is a read operation.
-Neither call is mandatory on older servers.
+A `reconcile` audit is read-only. Nonempty links or status updates require
+context. Verify each applied link at its canonical endpoints and each changed
+status with `get_record`. Reconciliation alone never covers substantive work.
 
-Final persistence requires a successful outcome `upsert_record` after the
+Final persistence requires a successful outcome via `remember` or `upsert_record` after the
 latest observed mutation/test, followed by exact `get_record` and outgoing `list_links` readbacks for
 every current-revision outcome, then a project-scoped `list_records`. A subsequent edit, test, or record write makes the
 corresponding milestone incomplete again. Open spec/arch writes are intent,

@@ -736,7 +736,7 @@ test('work reminders can be spaced without clearing pending work or hiding commi
   assert.match(stop.reason, /#51/);
 });
 
-function reviewSession() {
+function reviewSession(intentTools = false) {
   const box = sandbox();
   box.env.REQALL_PROJECT_NAME = 'org/project';
   begin(box, 'Review project evidence');
@@ -754,8 +754,13 @@ function reviewSession() {
   const call = (op, input, data, extra) => tool('reqall:' + op, input, { structuredContent: { ok: true, data } }, extra);
   const project = { name: 'org/project', id: 7 };
   call('upsert_project', { name: project.name }, { project });
-  call('search', {}, { results: [] });
-  call('list_records', { project_id: 7, status: 'open' }, { records: [] });
+  if (intentTools) {
+    call('recall', { project_name: project.name, query: 'review' }, { results: [] });
+    call('unfinished', { project_id: 7 }, { sections: [], gaps: [] });
+  } else {
+    call('search', {}, { results: [] });
+    call('list_records', { project_id: 7, status: 'open' }, { records: [] });
+  }
   const rec = { id: 12, project_id: 7, kind: 'todo', status: 'resolved', title: 'Item', body: 'Done' };
   function verify(record) {
     call('get_record', { id: record.id }, { record });
@@ -882,4 +887,59 @@ test('Dream sample is read-only and duplicate-only dream runs finish without blo
   const existingSpec = { id: 55, project_id: 7, kind: 'spec', status: 'open', title: 'SPEC: existing', body: 'Existing' };
   done.call('upsert_record', { project_id: 7, kind: 'dream', status: 'open', title: existingSpec.title, body: existingSpec.body }, { action: 'deduplicated', record: existingSpec });
   assert.deepEqual(done.event('Stop'), { continue: true });
+});
+
+test('reconcile audits are reads while remember and reconciliation writes require context', () => {
+  const box = sandbox();
+  begin(box);
+  const pre = (op, tool_input) => parseJsonOutput(invoke(box, 'PreToolUse', {
+    tool_name: 'mcp__codex_apps__reqall_' + op, tool_input, tool_use_id: 'attempt',
+  }));
+  assert.equal(pre('reconcile', { project_id: 7 }), null);
+  assert.equal(pre('reconcile', { links: [], status_updates: [] }), null);
+  for (const input of [{ links: [{ source_id: 1 }] }, { status_updates: [{ id: 1 }] }]) {
+    assert.equal(pre('reconcile', input).hookSpecificOutput.permissionDecision, 'deny');
+  }
+  assert.equal(pre('remember', {}).hookSpecificOutput.permissionDecision, 'deny');
+});
+
+test('remember qualifies after exact readback and reconcile cannot stand in for an outcome', () => {
+  const { tool, call, event, rec, verify } = reviewSession();
+  tool('apply_patch', {}, { ok: true });
+  call('reconcile', { project_id: 7 }, { rules: [] });
+  assert.equal(event('Stop').decision, 'block');
+  call('remember', rec, { action: 'created', record: rec });
+  verify(rec);
+  assert.deepEqual(event('Stop'), { continue: true });
+});
+
+test('all five intent tools work together without primitive context or write calls', () => {
+  const { call, rec, event, tool } = reviewSession(true);
+  const spec = { ...rec, kind: 'spec', status: 'open', id: 20 };
+  call('implications', { entity_id: spec.id }, { affected: [], governed_by: [], see_also: [] });
+  call('remember', spec, { action: 'updated', record: spec });
+  tool('apply_patch', {}, { ok: true });
+  call('remember', rec, { action: 'created', record: rec });
+  const edge = { source_table: 'records', source_id: rec.id, target_table: 'records', target_id: spec.id, relationship: 'implements' };
+  const update = { id: spec.id, status: 'resolved' };
+  call('reconcile', { project_id: 7, links: [edge], status_updates: [update] }, {
+    project: { id: 7, name: 'org/project' }, links_applied: [{ ...edge, action: 'created' }],
+    status_updates_applied: [{ ...update, action: 'updated' }], rules: [],
+  });
+  call('get_record', { id: spec.id }, { record: { ...spec, ...update } });
+  call('get_record', { id: rec.id }, { record: rec });
+  call('list_links', { entity_id: rec.id, entity_type: 'records', direction: 'outgoing' }, { links: [edge], total: 1 });
+  call('list_records', { project_id: 7 }, { records: [rec] });
+  assert.deepEqual(event('Stop'), { continue: true });
+});
+
+test('standalone reconcile status changes prompt for exact verification without filler writes', () => {
+  const { call, event, rec } = reviewSession();
+  const update = { id: rec.id, status: rec.status };
+  call('reconcile', { project_id: 7, status_updates: [update] }, {
+    status_updates_applied: [{ ...update, action: 'unchanged' }], rules: [],
+  });
+  assert.match(event('Stop').reason, /get_record for #12/);
+  call('get_record', { id: rec.id }, { record: rec });
+  assert.deepEqual(event('Stop'), { continue: true });
 });

@@ -46,15 +46,16 @@ duplicates, and create a durable Reqall record.
      urgency.
    - Docs gaps: goal, attempted steps, docs consulted, confusion point.
    - Integrations: service, versions, config, errors, code snippets.
-5. Search for duplicates with `reqall:search` and list open records of the
+5. Prefer `recall` and `unfinished` for task context, falling back to search
+   and open records. For exact duplicate checks search with `reqall:search` and list open records of the
    same kind with `reqall:list_records`.
-6. If a duplicate exists, update it with `reqall:upsert_record` instead of
+6. If a duplicate exists, update it with `reqall:remember` (fallback `reqall:upsert_record`) instead of
    creating a new record. If a record is related, create a new one and link
    it.
 7. Create the record with title format `{PREFIX} {PRIORITY}: {title}` and a
    structured body containing category, priority rationale, description,
    details, and reporter context.
-8. Link related records with `reqall:upsert_link`.
+8. Include related links inline, then use `reconcile` or `reqall:upsert_link` for missing links.
 9. Summarize the record created or updated and any links established.
 
 
@@ -62,7 +63,7 @@ duplicates, and create a durable Reqall record.
 ## Record and link verification contract
 
 Use only fields and kinds exposed by this host. For inline links on
-`upsert_record`, set `target_id`, `target_table` (`records` or `projects`),
+`remember` (fallback `upsert_record`), set `target_id`, `target_table` (`records` or `projects`),
 `relationship`, and explicit `direction`. Outgoing means this record → target;
 incoming means target → this record. Cap each inline batch at 20 links.
 Check record success and every link result: `created` / `existing` succeed;
@@ -76,7 +77,7 @@ For separate `upsert_link`, supply `source_table`, `source_id`, `target_table`,
 `target_id`, and `relationship`; reverse endpoints for incoming links.
 After uncertain results, read first and retry only missing links. Never
 recreate a saved record after link failure. Repair links, read back, then
-perform a successful same-ID recovery `upsert_record` preserving verified
+perform a successful same-ID recovery write preserving verified
 fields; read record and links again. Failures remain pending until recovery.
 Finish the persistence batch with project-scoped `list_records` after these
 readbacks. A transport success or summary list alone is insufficient.

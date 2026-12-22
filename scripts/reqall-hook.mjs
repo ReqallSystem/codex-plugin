@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { searchGuidance, impactGuidance, writeGuidance } from './lib/tool-guidance.mjs';
 import { bindSubscription, sessionLabel, subscriptionTurn, subscriptionEnd } from './lib/subscriptions.mjs';
-import { isDuplicateCandidate, isMetadataUpdate, payload } from './lib/reconciliation.mjs';
+import { isRecordWrite, isDuplicateCandidate, isMetadataUpdate, payload } from './lib/reconciliation.mjs';
 
 import { readFileSync } from 'node:fs';
 import {
@@ -118,7 +118,7 @@ function contextContract(state) {
     'For agreed new behavior or architecture, use reqall:intend after context and before edits; skip routine fixes and chores.',
     `Session: ${state?.sessionId || 'unknown'}; work revision: ${state?.verification?.revision ?? 0}.`,
     'Successful Reqall tool-call IDs are captured automatically; free-form claims do not satisfy the guardrail.',
-    'Before the root turn ends, persist each meaningful outcome with upsert_record; links and SLEEP changes are supplemental. Read back each outcome with get_record and outgoing list_links, then verify with list_records. Select existing intent by ID with its verified title and body. Metadata corrections do not select intent. Every written intent needs implements or open todo blocks coverage.',
+    'Before the root turn ends, persist each meaningful outcome with remember (fallback upsert_record); links and SLEEP changes are supplemental. Read back each outcome with get_record and outgoing list_links, then verify with list_records. Select existing intent by ID with its verified title and body. Metadata corrections do not select intent. Every written intent needs implements or open todo blocks coverage.',
     'Subagents may add notes, but the root agent owns final persistence.',
     writeContext(state),
     intentContext(state),
@@ -280,6 +280,12 @@ function isMutatingTool(input) {
   const normalizedToolName = toolName.toLowerCase();
   const operation = reqallOperation(toolName);
   if (operation) {
+    if (operation === 'reconcile') {
+      return ['links', 'status_updates'].some(key => {
+        const value = input.tool_input?.[key];
+        return value !== undefined && (!Array.isArray(value) || value.length > 0);
+      });
+    }
     return PERSIST_WRITE_OPERATIONS.includes(operation)
       || [
         'delete_record',
@@ -336,7 +342,7 @@ function preToolUse(input) {
     );
   }
   if (evaluation.ok || evaluation.code === 12) {
-    if (reqallOperation(input.tool_name) === 'upsert_record' && !input.agent_id) capturePersistenceStart(options(input, true), input.tool_use_id);
+    if (isRecordWrite(reqallOperation(input.tool_name)) && !input.agent_id) capturePersistenceStart(options(input, true), input.tool_use_id);
     return null;
   }
   return {
@@ -350,7 +356,7 @@ function preToolUse(input) {
 
 function phaseForOperation(operation) {
   if (['upsert_project', 'search', 'list_records', 'get_record', 'list_links', 'impact', 'check_project', 'recall', 'unfinished', 'implications', 'dream_sample'].includes(operation)) return 'context';
-  if (['upsert_record', 'upsert_link', 'sleep_apply'].includes(operation)) return 'persist';
+  if (PERSIST_WRITE_OPERATIONS.includes(operation)) return 'persist';
   return 'document';
 }
 
@@ -403,21 +409,22 @@ async function postToolUse(input) {
         bindSubscription(options(input), state.project, project.id);
       }
     }
-    const record = ['upsert_record', 'get_record'].includes(operation)
+    const record = isRecordWrite(operation) || operation === 'get_record'
       ? responseRecord(input.tool_response) : null;
     const kind = record?.kind ?? input.tool_input?.kind;
     const status = record?.status ?? input.tool_input?.status ?? 'open';
-    const skippedNonDreamDedup = operation === 'upsert_record' && success
+    const skippedNonDreamDedup = isRecordWrite(operation) && success
       && payload(input.tool_response)?.action === 'deduplicated'
       && input.tool_input?.kind === 'dream' && input.tool_input?.id == null
       && record && record.kind !== 'dream';
-    const intentWrite = operation === 'upsert_record' && !isMetadataUpdate(input.tool_input)
+    const intentWrite = isRecordWrite(operation) && !isMetadataUpdate(input.tool_input)
       && !skippedNonDreamDedup
       && ['spec', 'arch'].includes(kind) && ['open', 'active'].includes(status);
-    const failure = operation === 'upsert_record' && !success ? payload(input.tool_response) : null;
+    const failure = isRecordWrite(operation) && !success ? payload(input.tool_response) : null;
     const duplicate = isDuplicateCandidate(failure);
     recordToolEvidence(options(input, true), {
-      phase: intentWrite ? 'intent' : phaseForOperation(operation),
+      phase: operation === 'reconcile' ? (isMutatingTool(input) ? 'persist' : 'context')
+        : intentWrite ? 'intent' : phaseForOperation(operation),
       operation,
       toolName: input.tool_name,
       toolUseId: input.tool_use_id,
@@ -542,9 +549,14 @@ function stop(input) {
   }
   const active = input.stop_hook_active === true;
   if (!state) return { continue: true };
-  if (state.linkChecks?.length && (!hasPersistenceActivity(state) || evaluation.ok)) {
-    const edge = state.linkChecks[0];
-    const reason = `Verify the link from ${edge.source_table}#${edge.source_id} to ${edge.target_table}#${edge.target_id} with list_links. Report unresolved repairs. No extra record is needed.`;
+  const statusCheck = state.statusChecks?.[0];
+  const edge = state.linkChecks?.[0];
+  if ((statusCheck || edge) && (!hasPersistenceActivity(state) || evaluation.ok)) {
+    const reason = [
+      statusCheck && `Verify reconciled status with get_record for #${statusCheck.id}.`,
+      edge && `Verify the link from ${edge.source_table}#${edge.source_id} to ${edge.target_table}#${edge.target_id} with list_links.`,
+      'Report unresolved repairs. No extra record is needed.',
+    ].filter(Boolean).join(' ');
     if (active || !markStopContinuation(options(input, true)).newlyIssued) return { continue: true, systemMessage: reason };
     return { decision: 'block', reason: `${CONTINUATION_MARKER} ${reason}` };
   }

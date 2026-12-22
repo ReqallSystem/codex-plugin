@@ -8,7 +8,7 @@ description: Capture a meaningful work item or new finding in Reqall during ongo
 Before writing, follow the [Reqall write rules](../persist/references/writes.md)
 for search options, project selection, session_id, redaction and duplicate recovery.
 
-For `upsert_record`, use `project_id` or, when supported by the schema,
+For `remember` (fallback `upsert_record`), use `project_id` or, when supported by the schema,
 `project_name`. If passing both, use the same project. On updates,
 `project_name` validates the existing project. Moving a record requires
 an explicit destination `project_id`.
@@ -32,7 +32,7 @@ missing, use the context skill first.
    record (`kind: "proc"`) with numbered steps or pseudocode. Correct it by
    ID and set it inactive when obsolete. Use info if proc is unsupported,
    or include the steps in the outcome if neither kind is available.
-3. Save with upsert_record. Link only when a real relationship adds meaning.
+3. Prefer `remember` with inline links, falling back to `upsert_record`. Link only when a real relationship adds meaning.
    A workaround may complete an action while leaving a newly discovered bug open.
 4. Read back the record and its complete outgoing links, then project list_records.
    See [persist](../persist/SKILL.md) for partial saves, explicit incoming links,

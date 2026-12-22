@@ -6,7 +6,7 @@ function harness() {
   const state = { project: 'org/repo', verification: newVerification() }; let n = 0;
   function call(operation, input, data, { success = true, start = true, beforePost } = {}) {
     const id = `call-${++n}`;
-    if (operation === 'upsert_record' && start) captureWrite(state, id);
+    if (['remember', 'upsert_record'].includes(operation) && start) captureWrite(state, id);
     beforePost?.();
     observeVerification(state, { operation, toolUseId: id, success, source: 'PostToolUse' }, input, { structuredContent: { ok: success, data } });
   }
@@ -338,4 +338,60 @@ test('speculative dreams cannot cover substantive work or commitments, and skipp
   h.write();
   h.read();
   assert.equal(h.failure(), '');
+});
+
+test('remember normalizes inverse labels and preserves explicit incoming proof', () => {
+  for (const [label, stored] of Object.entries({
+    implemented_by: 'implements', tested_by: 'tests', blocked_by: 'blocks', part_of: 'parent',
+  })) {
+    const h = harness();
+    const link = { target_id: 21, relationship: label };
+    h.call('remember', { links: [link] }, { record: h.record(), links: [
+      { ...link, action: 'existing', relationship: stored, direction: 'incoming', target_table: 'records' },
+    ] });
+    h.read();
+    assert.match(h.failure(), /incoming/);
+    h.call('list_links', { entity_type: 'records', entity_id: 10, direction: 'incoming' },
+      { links: [edge(21, 10, stored)], total: 1 });
+    h.call('list_records', { project_id: 7 }, {});
+    assert.equal(h.failure(), '');
+  }
+});
+
+test('reconcile applies canonical edges and status without relaxing exact body or intent proof', () => {
+  const h = harness();
+  h.call('remember', {}, { record: h.record(20, 'spec', 'open') });
+  h.call('remember', {}, { record: h.record(10, 'todo', 'open') });
+  h.read(h.record(10, 'todo', 'open'));
+  assert.match(h.failure(), /intent/);
+  const change = { id: 10, status: 'resolved' };
+  h.call('reconcile', { project_id: 7, links: [
+    { source_id: 20, target_id: 10, relationship: 'implemented_by' },
+  ], status_updates: [change] }, {
+    links_applied: [{ ...edge(10, 20), action: 'created' }],
+    status_updates_applied: [{ ...change, action: 'updated' }], rules: [],
+  });
+  assert.match(h.failure(), /get_record/);
+  h.read({ ...h.record(), body: 'unexpected' }, [edge(10, 20)]);
+  assert.match(h.failure(), /get_record/);
+  h.read();
+  assert.match(h.failure(), /required link/);
+  h.read(h.record(), [edge(10, 20)]);
+  assert.equal(h.failure(), '');
+  assert.deepEqual(h.state.statusChecks, []);
+});
+
+test('partial reconciliation retains missing proofs and cannot replace a record write', () => {
+  const h = harness();
+  h.call('reconcile', { project_id: 7, links: [edge(10, 20, 'contains')],
+    status_updates: [{ id: 10, status: 'resolved' }] }, {
+    links_applied: [{ ...edge(10, 20, 'parent'), action: 'error' }], rules: [],
+  });
+  assert.match(h.failure(), /current work/);
+  assert.deepEqual(h.state.linkChecks, [edge(10, 20, 'parent')]);
+  h.read(h.record(10, 'todo', 'open'));
+  assert.equal(h.state.statusChecks.length, 1);
+  h.read(h.record(), [edge(10, 20, 'parent')]);
+  assert.deepEqual(h.state.statusChecks, []);
+  assert.deepEqual(h.state.linkChecks, []);
 });

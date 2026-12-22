@@ -1,4 +1,4 @@
-import { newVerification, captureWrite, observeVerification, verificationFailure } from './reconciliation.mjs';
+import { isRecordWrite, newVerification, captureWrite, observeVerification, verificationFailure } from './reconciliation.mjs';
 import {
   existsSync,
   mkdirSync,
@@ -38,6 +38,7 @@ export function isContextOperation(operation) {
 }
 
 export const PERSIST_WRITE_OPERATIONS = Object.freeze([
+  'remember',
   'upsert_record',
   'upsert_link',
   'sleep_apply',
@@ -53,7 +54,9 @@ const REQALL_OPERATIONS = Object.freeze([
   'revoke_share',
   'list_shares',
   'check_project',
+  'reconcile',
   'upsert_project',
+  'remember',
   'upsert_record',
   'upsert_link',
   'list_records',
@@ -70,7 +73,6 @@ const REQALL_OPERATIONS = Object.freeze([
 ]);
 
 const DEFAULT_MAX_AGE_MS = 8 * 60 * 60 * 1000;
-const REQUIRED_PERSIST_OPERATION = 'upsert_record';
 const QUALIFYING_EVIDENCE_SOURCE = 'PostToolUse';
 const LOCK_TIMEOUT_MS = 5_000;
 const LOCK_STALE_MS = 30_000;
@@ -506,7 +508,7 @@ function hasWork(v) {
 export function hasPersistenceActivity(state) {
   return hasWork(state.verification) || state.evidence.some(entry =>
     entry.source === QUALIFYING_EVIDENCE_SOURCE
-    && entry.operation === REQUIRED_PERSIST_OPERATION
+    && isRecordWrite(entry.operation)
     && !entry.skippedDreamDuplicate);
 }
 
@@ -552,16 +554,16 @@ export function evaluateGuardrail(state, env = process.env) {
   const trusted = state.evidence.filter((entry) => entry.source === QUALIFYING_EVIDENCE_SOURCE);
   const lastWorkIndex = trusted.findLastIndex((entry) => ['mutation', 'test'].includes(entry.operation));
   const lastWriteIndex = trusted.findLastIndex((entry) => entry.success
-    && entry.operation === REQUIRED_PERSIST_OPERATION && entry.phase !== 'intent' && !entry.skippedDreamDuplicate);
+    && isRecordWrite(entry.operation) && entry.phase !== 'intent' && !entry.skippedDreamDuplicate);
   if (lastWriteIndex === -1 || lastWriteIndex <= lastWorkIndex) {
     return {
       ok: false,
       code: EXIT_PERSIST_MISSING,
-      reason: `trusted PostToolUse root persistence is missing a successful ${REQUIRED_PERSIST_OPERATION} outcome after the latest work`,
+      reason: `trusted PostToolUse root persistence is missing a successful remember or upsert_record outcome after the latest work`,
     };
   }
   const lastRecordWriteIndex = trusted.findLastIndex((entry) => entry.success
-    && entry.operation === REQUIRED_PERSIST_OPERATION && !entry.skippedDreamDuplicate);
+    && isRecordWrite(entry.operation) && !entry.skippedDreamDuplicate);
   const verified = trusted
     .slice(lastRecordWriteIndex + 1)
     .some((entry) => entry.success && entry.operation === 'list_records');
